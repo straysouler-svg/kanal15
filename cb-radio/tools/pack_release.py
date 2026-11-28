@@ -318,9 +318,9 @@ def main(variant):
                                 encoding="utf-8")
     who = {"kirill": "Кирилл, Сиди-Посиди", "alive": "Алексей, Лёха, Пятьдесят пятый"}.get(variant, "без обращения по имени")
     (out / "README.md").write_text(README.format(who=who), encoding="utf-8")
-    # never ship secrets / personal files
+    # never ship secrets / personal files / live-state artifacts (crash.log — след selftest в папке сборки)
     bad = [p for p in out.rglob("*") if p.is_file() and (p.name.endswith("_key.txt") or p.name in
-           ("state.json", "world_state.json", "hazards.json", "cb_radio.log", "last_ptt.wav"))]
+           ("state.json", "world_state.json", "hazards.json", "cb_radio.log", "crash.log", "last_ptt.wav"))]
     assert not bad, bad
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"{variant}: {n} звуков, пропущено без варианта {skipped}, размер {size / 1e6:.1f} МБ -> {out}")

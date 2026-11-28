@@ -3,8 +3,13 @@
     http://127.0.0.1:47823/setup       — настройка оверлея: что и где показывать, готовый URL для OBS
 Кадр стрима 16:9: игра 21:9 по центру (1920x804), полосы 138 px сверху и снизу — это и есть оверлей.
 URL-параметры оверлея (решение 16.11, для чужих стримеров): brand/zone/subs/phone/top/bottom/bg = 0
-прячут блоки, layout=classic|bottom|minimal, scale=0.5..2, accent=rrggbb — цвет акцента. Без параметров —
+прячут блоки, layout=classic|bottom|minimal|cinema, scale=0.5..2, accent=rrggbb — цвет акцента. Без параметров —
 прежний вид. Всё настраивается на /setup без правки файлов.
+layout=cinema (28.11, «киносплит» по макету build/subtitle_mock/cinema.html): верхняя плашка как в classic
+(эмблема + зона, решение Шефа ~19:35), полосы низа нет — мягкий градиент низа и субтитр-пилюля по центру;
+водяной знак «КАНАЛ 15» показывается только как деградация, когда верхняя плашка выключена (top=0, brand=1); «Ты» — голубой тег, «Проезжий» — серая
+рамка, местная реклама (kind 'ad' из ads.py) — рекламным щитом справа (3 слоя из overlay_assets/, шрифт
+Orelega One, моргание лампочек — CSS). Деградация: в layout!=cinema строка ad — обычная .line «Реклама: …».
 Слушает только 127.0.0.1 (из сети недоступен). Ничего не открывает и не трогает фокус игры.
 Текст реплики берётся по звуковому файлу из phrases/level3_eleven.json; в личных и общей сборках —
 вариант с нужным обращением (v_kirill / v_alive / v_neutral), никогда не «Железяка» чужому игроку."""
@@ -15,6 +20,11 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+try:
+    import overlay_assets   # сгенерированные base64-слои щита + шрифт Orelega One (overlay_assets/make_billboard.py)
+except Exception:             # модуля нет (старая сборка) — cinema без рекламного щита, остальное работает
+    overlay_assets = None
 
 _lock = threading.Lock()
 # 22.11 (разбор стрима #13): lines 3 -> 50 (журнал в трее был мелким и без истории);
@@ -69,6 +79,15 @@ def add_texts(m):
 JOURNAL = [None]   # 2026-11-07: folder for the subtitle journal (subs/<date>.jsonl) - only the user's own radio
 
 
+def _log(msg):
+    """Строка в cb_radio.log (тот же механизм, что пишет «[эфир] …»); вне рации — тихий no-op."""
+    try:
+        import cb_radio
+        cb_radio.log(msg)
+    except Exception:
+        pass
+
+
 def _push(who, text, kind, key=None, dur=None, t=None, journal=True, pending=False):
     """Одна строка в lines и history (ОДИН dict — правка по id обновляет обе очереди сразу).
     journal=False — pending-строка «Ты: …»: в subs/*.jsonl пишется только финальный текст (you_done)."""
@@ -76,6 +95,8 @@ def _push(who, text, kind, key=None, dur=None, t=None, journal=True, pending=Fal
     with _lock:
         STATE["seq"] += 1
         line = {"who": who, "text": text, "kind": kind, "t": now, "id": STATE["seq"], "pending": pending}
+        if dur:
+            line["d"] = round(float(dur), 2)   # 28.11: длительность звучания — cinema показывает рекламу ровно столько
         STATE["lines"].append(line)
         STATE["history"].append(line)
     if journal and JOURNAL[0]:
@@ -111,6 +132,24 @@ def said(rel, actor, dur=None):
 
 def foreign(lang_name):
     _push("Проезжий", f"говорит {lang_name}", "foreign", "foreign")
+
+
+def ad(head, dur=None):
+    """28.11: местная реклама пошла в эфир (ads.py) — её РУССКИЙ ПЕРЕВОД попадает в оверлей.
+    В layout=cinema рендерится рекламным щитом (billboard_*), в остальных — обычной .line «Реклама: …»."""
+    if head:
+        _push("Реклама", head, "ad", "ad", dur)
+        _log(f"overlay: ad {(head or '')[:40]!r} dur={dur}")   # 28.11 вечер: живая диагностика щита (стрим #19)
+
+
+def ad_stop():
+    """28.11: реклама ПРЕРВАНА (ads.stop, пауза/меню) — щит гаснет вместе со звуком.
+    Убирает ad-строки из живого эфира (STATE["lines"]); history и subs/*.jsonl не трогаем:
+    там реклама остаётся как факт эфира."""
+    with _lock:
+        STATE["lines"] = deque((l for l in STATE["lines"] if l["kind"] != "ad"),
+                               maxlen=STATE["lines"].maxlen)
+    _log("overlay: ad_stop")   # 28.11 вечер: живая диагностика щита (стрим #19)
 
 
 def you(text, t_end=None):
@@ -176,6 +215,7 @@ def journal_snapshot():
 
 PAGE = r"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Канал 15 — оверлей</title>
 <style>
+/*ADFONT*/
 :root{--gold:#f2c14e;--bar:rgba(10,12,18,.93);--text:#f2f2f2;--muted:#9aa3b2;--you:#8fd3ff;
  --line:color-mix(in srgb,var(--gold) 35%,transparent);--chipbg:color-mix(in srgb,var(--gold) 14%,transparent);
  --chipbrd:color-mix(in srgb,var(--gold) 55%,transparent)}
@@ -209,23 +249,61 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transpa
 #phone.on{display:flex;animation:ring .5s ease-in-out 4}
 @keyframes ring{0%,100%{transform:rotate(0)}25%{transform:rotate(-3deg)}75%{transform:rotate(3deg)}}
 .quiet{font-size:26px;color:var(--muted)}
+/* === 28.11: layout=cinema («киносплит», макет build/subtitle_mock/cinema.html) — без полос:
+   мягкий градиент низа, водяной знак «КАНАЛ 15» и субтитр-пилюля по центру === */
+#shade{position:absolute;left:0;bottom:0;width:1920px;height:340px;display:none;
+ background:linear-gradient(to top,rgba(0,0,0,.55),rgba(0,0,0,0))}
+#brandw{position:absolute;top:26px;left:40px;opacity:.55;display:none;align-items:baseline;gap:14px}
+#brandw b{font-family:"Segoe UI Black","Segoe UI",Arial;font-size:34px;color:var(--gold);letter-spacing:1px}
+#brandw span{font-size:20px;color:#c9d2de}
+#cue{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);display:none;
+ flex-direction:column;align-items:center;gap:10px;max-width:1280px}
+#cue .tag{font-size:22px;font-weight:700;letter-spacing:3px;color:var(--gold);text-transform:uppercase;
+ text-shadow:0 1px 4px rgba(0,0,0,.8)}
+#cue .pill{background:rgba(10,12,18,.78);border-radius:14px;padding:16px 34px;font-size:34px;line-height:1.3;
+ text-align:center;box-shadow:0 4px 24px rgba(0,0,0,.45)}
+#cue.you .tag{color:var(--you)}
+#cue.foreign .pill{border:2px solid #b9c2cf;font-size:32px}
+#cue.foreign .tag{color:#b9c2cf;letter-spacing:1px;text-transform:none;font-size:20px}
+/* рекламный щит (letter board из billboard_2.png; 3 слоя одной ширины — верх/тайлящаяся середина/низ) */
+#cue.ad{left:auto;right:90px;top:290px;bottom:auto;transform:none;width:620px;max-width:none;gap:0}
+.bb-top{width:100%;background-size:100% 100%;position:relative}
+.bb-bulb{position:absolute;width:15px;height:15px;border-radius:50%;transform:translate(-50%,-50%);
+ background:radial-gradient(circle at 40% 35%,#fff8d8,#ffd76e 55%,rgba(255,200,90,0) 78%);
+ filter:drop-shadow(0 0 6px #ffcf5e);animation:bbblink 1.8s ease-in-out infinite}
+@keyframes bbblink{0%,100%{opacity:1}50%{opacity:.2}}
+.bb-mid{width:100%;box-sizing:border-box;background-repeat:repeat-y;background-size:100% auto;
+ padding:14px 46px 20px;color:#17171a;text-align:center;
+ font-family:"Orelega One","Arial Narrow",Arial,sans-serif;font-weight:400;
+ line-height:1.32;text-transform:none;letter-spacing:0;font-size:var(--bbfs,34px)}
+.bb-mid b{color:#b3261e;font-weight:400}
+.bb-bot{width:100%;background-size:100% 100%}   /* тот же холст 1040px, что и у top/mid — кромки рамы совпадают */
 </style></head><body>
+<div id="shade"></div>
+<div id="brandw"><b>КАНАЛ 15</b><span>мультиплеер для интровертов</span></div>
+<div id="cue"></div>
 <div id="top" class="bar"><div class="logo"><b>КАНАЛ 15</b><span>мультиплеер для интровертов</span></div>
 <div class="zone" id="zone"></div></div>
 <div id="phone">📱 <span>Бухгалтерия — голосовое сообщение</span></div>
 <div id="bottom" class="bar"><div class="quiet">Эфир на 15-м канале. Слышно только тех, кто рядом.</div></div>
 <script>
 const OVCFG=/*OVCFG*/{};
-let NOSUBS=false;
+const AD=/*ADCFG*/{on:false};
+let NOSUBS=false, CINEMA=false;
+const C=OVCFG,$=id=>document.getElementById(id);
 (function(){ /* настройки оверлея из URL (см. /setup): бренд, зона, субтитры, плашка, полосы, layout, масштаб, акцент, фон */
- const C=OVCFG,$=id=>document.getElementById(id);
  const top=$('top'),bottom=$('bottom'),zone=$('zone'),phone=$('phone'),logo=top.querySelector('.logo');
  const v=(el,on)=>{el.style.display=on?'':'none'};
  if(C.accent)document.documentElement.style.setProperty('--gold','#'+C.accent);
  if(C.bg===false)document.documentElement.style.setProperty('--bar','transparent');
  if(C.scale&&C.scale!==1)document.body.style.zoom=C.scale;
  const layout=C.layout||'classic';
- if(layout==='minimal'){           /* только субтитры, без полос и фона */
+ if(layout==='cinema'){            /* 28.11: киносплит — верхняя плашка есть (решение Шефа ~19:35), полосы низа нет; пилюля и щит поверх игры */
+  CINEMA=true;v(bottom,false);v(phone,false);
+  v(top,C.top!==false);v(logo,C.brand!==false);v(zone,C.zone!==false);
+  $('shade').style.display='';
+  if(C.subs===false)NOSUBS=true;
+ }else if(layout==='minimal'){           /* только субтитры, без полос и фона */
   v(top,false);bottom.style.background='transparent';bottom.style.border='none';
   v(logo,false);v(zone,false);v(phone,false);
  }else if(layout==='bottom'){      /* всё внизу: логотип, зона и субтитры в нижней полосе */
@@ -241,15 +319,44 @@ let NOSUBS=false;
   if(C.brand===false&&C.zone===false)v(top,false);
  }
 })();
+/* 28.11: рендер cinema — одна последняя строка как кино-субтитр; реклама (kind 'ad') — щитом справа */
+function renderCinema(lines,cur){
+ const cue=$('cue'),bw=$('brandw');
+ const BW=(C.brand!==false&&C.top===false);   /* brandw — деградация: только когда верхняя плашка выключена */
+ if(!cur||NOSUBS){cue.style.display='none';bw.style.display=BW?'flex':'none';return}
+ if(cur.kind==='ad'&&AD.on){
+  cue.className='ad';cue.style.display='flex';bw.style.display='none';
+  const bulbs=AD.bulbs.map((b,i)=>'<span class="bb-bulb" style="left:'+b[0]+'%;top:'+b[1]+
+   '%;animation-delay:'+(i*0.17)+'s"></span>').join('');
+  const txt=esc(cur.text).replace(/[„“]([^„“]*)[„“]/g,'<b>„$1“</b>');
+  /* шкала Шефа 28.11: <=120 зн — 38px, <=170 — 34px, <=210 — 30px, длиннее — 28px (минимум 28) */
+  const L=cur.text.length;
+  const fs=L<=120?38:(L<=170?34:(L<=210?30:28));
+  const ar=(n)=>{const s=(AD.sizes||{})[n];return s?(';aspect-ratio:'+s[0]+'/'+s[1]):''};
+  cue.innerHTML='<div class="bb-top" style="background-image:url('+AD.top+')'+ar('top')+'">'+bulbs+'</div>'+
+   '<div class="bb-mid" style="background-image:url('+AD.mid+');--bbfs:'+fs+'px">'+txt+'</div>'+
+   '<div class="bb-bot" style="background-image:url('+AD.bot+')'+ar('bot')+'"></div>';
+  return;
+ }
+ cue.className=(cur.kind==='you'||cur.kind==='foreign')?cur.kind:'';
+ cue.style.display='flex';bw.style.display=BW?'flex':'none';
+ cue.innerHTML='<div class="tag">'+esc(cur.who)+'</div><div class="pill">'+esc(cur.text)+'</div>';
+}
 let last=-1, lasttxt="", talker=null;
 function esc(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
-/* 26.11: длинные реплики живут дольше — базовые 45 с + 35 мс за символ сверх ~90 */
-function dwell(l){return 45+Math.max(0,(l.text||"").length-90)*0.035}
+/* 26.11: длинные реплики живут дольше — базовые 45 с + 35 мс за символ сверх ~90.
+   28.11: реклама живёт ровно длительность ролика (kind 'ad', поле d) */
+function dwell(l){if(l.kind==='ad'&&l.d)return Math.max(20,l.d);
+ return 45+Math.max(0,(l.text||"").length-90)*0.035}
 async function tick(){
  try{
   const s=await (await fetch('/state',{cache:'no-store'})).json();
   const lines=s.lines.filter(l=>l.kind!=='sys'&&s.now-l.t<dwell(l));   /* 22.11: sys — только в /journal; dwell — ниже */
   const cur=lines.length?lines[lines.length-1]:null;
+  if(CINEMA){                          /* 28.11: киносплит — одна строка вместо ленты */
+   const id=cur?cur.id:-1, txt=cur?cur.text:'';
+   if(id!==last||txt!==lasttxt){last=id;lasttxt=txt;renderCinema(lines,cur)}
+  }else{
   talker=(cur&&cur.kind==='radio'&&s.now-cur.t<8)?cur.who:null;
   const z=document.getElementById('zone');
   z.innerHTML=s.inside.length?'в зоне рации:'+s.inside.map(c=>'<span class="chip'+(c.n===talker?' talk':'')+'">'+esc(c.n)+(c.s?'<span class="s">'+esc(c.s)+'</span>':'')+'</span>').join('')
@@ -262,6 +369,7 @@ async function tick(){
                            :'<div class="quiet">Эфир на 15-м канале. Слышно только тех, кто рядом.</div>');
   }
   document.getElementById('phone').classList.toggle('on',s.now-s.phone<9&&!NOSUBS);
+  }
  }catch(e){}
  setTimeout(tick,300);
 }
@@ -411,6 +519,7 @@ button{background:#f2c14e;border:0;border-radius:8px;padding:10px 22px;font-weig
 <label><input type="radio" name="layout" value="classic" checked> Классика — сверху эмблема и зона, снизу субтитры</label>
 <label><input type="radio" name="layout" value="bottom"> Всё внизу</label>
 <label><input type="radio" name="layout" value="minimal"> Только субтитры без полос</label>
+<label><input type="radio" name="layout" value="cinema"> Кино — верхняя плашка, субтитр-пилюля по центру, реклама щитом справа</label>
 <h2>Оформление</h2>
 <label>Масштаб <input type="range" id="scale" min="0.5" max="2" step="0.05" value="1"> <span id="scalev">1.00</span></label>
 <label>Цвет акцента <input type="color" id="accent" value="#f2c14e"></label>
@@ -428,8 +537,9 @@ function params(){
  const off=['brand','zone','subs','phone','top','bottom','bg'];
  for(const k of off){
   const el=$(k),on=el.checked;
-  el.parentElement.style.opacity=(layout!=='classic'&&(k==='top'||k==='bottom'))?.4:1;
-  if((k==='top'||k==='bottom')&&layout!=='classic')continue;   /* полосы переключаются layout'ом */
+  const topDead=(layout==='minimal'||layout==='bottom'), botDead=(layout!=='classic');  /* top жив в classic и cinema */
+  el.parentElement.style.opacity=((k==='top'&&topDead)||(k==='bottom'&&botDead))?.4:1;
+  if((k==='top'&&topDead)||(k==='bottom'&&botDead))continue;   /* скрытые layout'ом полосы параметрами не шлём */
   if(!on)p.set(k,'0');
  }
  const sc=parseFloat($('scale').value);
@@ -462,7 +572,7 @@ def _overlay_cfg(query):
     def flag(name, default=True):
         return query.get(name, [str(int(default))])[0] != "0"
     layout = query.get("layout", ["classic"])[0]
-    if layout not in ("classic", "bottom", "minimal"):
+    if layout not in ("classic", "bottom", "minimal", "cinema"):
         layout = "classic"
     try:
         scale = min(2.0, max(0.5, float(query.get("scale", ["1"])[0])))
@@ -474,6 +584,27 @@ def _overlay_cfg(query):
     return {"brand": flag("brand"), "zone": flag("zone"), "subs": flag("subs"),
             "phone": flag("phone"), "top": flag("top"), "bottom": flag("bottom"),
             "layout": layout, "scale": scale, "accent": accent, "bg": flag("bg")}
+
+
+def _render_page(query):
+    """PAGE с подставленным конфигом URL-параметров и (для рекламного щита) base64-ассетами."""
+    cfg = json.dumps(_overlay_cfg(query), separators=(",", ":"))
+    page = PAGE.replace("/*OVCFG*/{}", cfg)
+    if overlay_assets:
+        ad = {"on": True,
+              "top": "data:image/png;base64," + overlay_assets.BILLBOARD_TOP,
+              "mid": "data:image/png;base64," + overlay_assets.BILLBOARD_MID,
+              "bot": "data:image/png;base64," + overlay_assets.BILLBOARD_BOT,
+              # координаты лампочек стрелки в %% от размеров верхнего слоя (холст общий, ширина = top[0])
+              "bulbs": [[min(97.0, round((x - 110) / 1040 * 100, 2)), round((y - 59) / 173 * 100, 2)]
+                        for x, y in overlay_assets.ARROW_BULBS],
+              "sizes": getattr(overlay_assets, "BILLBOARD_SIZES", {})}
+        page = page.replace("/*ADCFG*/{on:false}", "/*ADCFG*/" + json.dumps(ad, separators=(",", ":")))
+        page = page.replace("/*ADFONT*/",
+                            "@font-face{font-family:'Orelega One';font-weight:400;src:url("
+                            "data:font/ttf;base64," + overlay_assets.ORELEGA_ONE_FONT
+                            + ") format('truetype')}")
+    return page.encode("utf-8")
 
 
 class _H(BaseHTTPRequestHandler):
@@ -491,8 +622,7 @@ class _H(BaseHTTPRequestHandler):
         elif u.path == "/setup":
             body, ctype = PAGE_SETUP.encode("utf-8"), "text/html; charset=utf-8"
         else:
-            cfg = json.dumps(_overlay_cfg(parse_qs(u.query)), separators=(",", ":"))
-            body, ctype = PAGE.replace("/*OVCFG*/{}", cfg).encode("utf-8"), "text/html; charset=utf-8"
+            body, ctype = _render_page(parse_qs(u.query)), "text/html; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")

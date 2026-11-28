@@ -104,6 +104,10 @@ def build_app(variant):
     (app / "README.md").write_text(README.format(who=who, ver=VER["version"], date=VER["date"]), encoding="utf-8")
     shutil.copy2(CB / "version.json", app / "version.json")
     shutil.copy2(CB / "CHANGELOG.md", app / "CHANGELOG.md")
+    # 28.11 вечер: crash.log (след прогона selftest по папке сборки) — живой артефакт, в поставку не идёт
+    for live in (app / "crash.log",):
+        if live.exists():
+            live.unlink()
     return app
 
 

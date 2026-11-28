@@ -28,6 +28,7 @@
 !/cb-radio/tests/
 !/cb-radio/requirements.txt
 !/cb-radio/sim/
+!/cb-radio/overlay_assets/
 !/cb-radio/installer_art/
 !/cb-radio/map/
 /cb-radio/map/extracted/

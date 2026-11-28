@@ -9,7 +9,9 @@ build/ads_check/report.md): зона кафе radius_m, цена = близос�
 
 Политика конфликтов (D2, утверждена Штурманом): живой диалог всегда выше — созревшая
 реклама встаёт в очередь длиной 1 (очередь занята — отбрасывается); на рекламу актёры
-НЕ реагируют: играем напрямую через sounddevice, мимо колоды, дружбы, оверлея и конвоя.
+НЕ реагируют: играем напрямую через sounddevice, мимо колоды и дружбы; звук конвоя не трогаем.
+Строка рекламы при этом дублируется в оверлей (overlay.ad, kind 'ad': в layout=cinema — щит,
+иначе обычная строка «Реклама: …»).
 Тангента пользователя глушит эфир выше этого модуля (air_busy к ней относится).
 
 Интеграция (cb_radio.py): ads.init(...) при первом тике; ads.tick(now, px, pz, speed,
@@ -18,11 +20,15 @@ driving, air_busy) из главного цикла под флагом ads_pilo
 """
 import json
 import random
+import sys
 import threading
 from pathlib import Path
 
-_here = Path(__file__).resolve().parent
-ADS_DIR = _here / "ads"
+# 28.11 (баг 1.42: реклама молчала в релизных exe): в frozen-раскладке код лежит в app/*.py
+# (лаунчер runpy), а ads/ кладётся РЯДОМ С EXE (build_exe.py) — __file__-путь вёл в app/ads.
+# Тот же приём, что ROOT в cb_radio.py: в frozen якоримся на sys.executable.
+ADS_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+           else Path(__file__).resolve().parent) / "ads"
 
 # --- константы спеки sim_ads.py (время — НАСТОЯЩИЕ секунды; в симе были минуты) ---
 RADIUS_M = 25000.0
@@ -50,11 +56,25 @@ _state = {"cafes": None, "cities": None, "radius": RADIUS_M, "play_fn": None,
 
 
 def log(msg):
+    m = _radio_mod()          # 28.11 вечер: НЕ import cb_radio — он дал бы второй инстанс (см. _radio_mod)
+    fn = getattr(m, "log", None) if m is not None else None
+    if fn is None:
+        print(f"ads: {msg}")
+        return
     try:
-        import cb_radio
-        cb_radio.log(f"ads: {msg}")
+        fn(f"ads: {msg}")
     except Exception:
         print(f"ads: {msg}")
+
+
+def _radio_mod():
+    """Модуль ЗАПУЩЕННОЙ рации. В сборке CB-Radio.exe и при `python cb_radio.py` основной
+    модуль — __main__; `import cb_radio` внутри ads вернул бы ВТОРОЙ инстанс: его PLAYER
+    создан на уровне модуля (звук рекламы со стрима #19 шёл через чужой плеер, cfg=None —
+    дефолтная громкость/устройство), a OVERLAY у второго инстанса всегда None — поэтому
+    щит рекламы и не появлялся (журнал subs/*.jsonl за 28.11 без ни одной kind 'ad')."""
+    import sys
+    return sys.modules.get("cb_radio") or sys.modules.get("__main__")
 
 
 def _event(tag):
@@ -80,6 +100,12 @@ def stop():
         import sounddevice as sd
         sd.stop()                     # в момент перехода в паузу PLAYER молчит — обрываем только рекламу
         log("реклама прервана (пауза/меню)")
+    except Exception:
+        pass
+    try:                    # 28.11: щит в оверлее гаснет ВМЕСТЕ со звуком (естественный конец — не трогаем)
+        ov = getattr(_radio_mod(), "OVERLAY", None)
+        if ov is not None:
+            ov.ad_stop()
     except Exception:
         pass
 
@@ -110,12 +136,17 @@ def _default_play(path):
     """Реклама мимо колоды: звук напрямую, без дружбы/оверлея/конвоя (D2)."""
     import sounddevice as sd
     import soundfile as sf
-    import cb_radio
-    player = cb_radio.PLAYER
-    vol = 0.0 if cb_radio.TRAY_STATE.get("muted") else float((player.cfg or {}).get("volume", 0.8))
+    m = _radio_mod()          # 28.11 вечер: НЕ import cb_radio — второй инстанс (чужой PLAYER, см. _radio_mod)
+    player = getattr(m, "PLAYER", None)
+    if player is None:
+        log("плейбек пропущен — PLAYER рации недоступен")
+        return 0.0
+    vol = 0.0 if getattr(m, "TRAY_STATE", {}).get("muted") else float((player.cfg or {}).get("volume", 0.8))
     x, sr = sf.read(path, dtype="float32")
     sd.play(x * vol, sr, device=(player.cfg or {}).get("device"))
-    _arm_finished(len(x) / sr)
+    sec = len(x) / sr
+    _arm_finished(sec)
+    return sec                # 28.11: длительность — в overlay (kind 'ad' живёт ровно столько)
 
 
 def _arm_finished(sec):
@@ -199,7 +230,8 @@ def tick(now, px, pz, speed_m_s, driving, air_busy):
             _event(f"missing:{n}")
             return
         try:
-            st["play_fn"](path)
+            res = st["play_fn"](path)
+            dur = res if isinstance(res, (int, float)) else None
         except Exception as e:
             st["disabled"] = True
             log(f"выключен ({e!r}) — дальше без рекламы")
@@ -210,3 +242,12 @@ def tick(now, px, pz, speed_m_s, driving, air_busy):
         st["next_allowed"] = now + max(MIN_GAP_S, random.uniform(*CADENCE_S))
         _event(f"ЭФИР:{n}")
         log(f"эфир: местная реклама ({ru}, {dc / 1000:.1f} км, в зоне {len(cand)})")
+        try:                    # 28.11: строка рекламы в оверлей (kind 'ad') — раньше шла мимо (см. докстринг).
+            # Текст на щите — РУССКИЙ ПЕРЕВОД ролика (поле rus из cafes.json, мерж ads_150.json):
+            # ролик звучит на языке страны, зритель читает перевод. Нет rus — fallback на head.
+            ov = getattr(_radio_mod(), "OVERLAY", None)
+            if ov is not None:
+                cafe = next((c for c in st["cafes"] if c["n"] == n), None) or {}
+                ov.ad(cafe.get("rus") or cafe.get("head") or ru, dur)
+        except Exception:
+            pass

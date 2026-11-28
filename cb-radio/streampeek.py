@@ -364,13 +364,17 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
         data = _api_get("liveChatMessages", {"part": "snippet", "maxResults": 200,
                                              "liveChatId": st["chat_id"]}, log, fetch, raise_http=True)
     except urllib.error.HTTPError as e:
+        raw = ""
         try:
-            body = json.loads(e.read().decode("utf-8", "replace"))
-            reason = (body.get("error", {}).get("errors") or [{}])[0].get("reason")
+            raw = e.read().decode("utf-8", "replace")
+        except Exception:
+            raw = ""
+        try:
+            reason = (json.loads(raw).get("error", {}).get("errors") or [{}])[0].get("reason")
         except Exception:
             reason = None
-        log(f"чат: liveChatMessages HTTP {e.code} ({reason or 'reason не разобран'}) — "
-            f"кэш liveChatId сброшен, следующий тик переполучит id")
+        log(f"чат: liveChatMessages HTTP {e.code} ({reason or 'reason не разобран'}) "
+            f"тело[:300]={raw[:300]!r} — кэш liveChatId сброшен, следующий тик переполучит id")
         st["chat_id"] = None
         save_state(st)
         return None

@@ -1518,11 +1518,14 @@ class Player:
             # 25.11 (cab_bed_pilot): непрерывный фон за говорящим — узкий вызов, никогда не роняет эфир
             # 26.11 (стрим #17, 21:23 — «в эфир вылетают обрывки, не понимаю, кто это»): гейт беда
             # открывался и под FX без говорящего (enter_*-треск при въезде в зону, phone_ping бухгалтерии)
-            # — на 0.4–0.8 с в эфир рвала проезжая «магнитола» чужой кабины. Гейт — только под голоса,
-            # правило то же, что у счётчика voices ниже.
+            # — на 0.4–0.8 с в эфир рвала проезжая «магнитола» чужой кабины. Гейт — только под голоса.
+            # 28.11 вечер (стрим #19, 20:45:26): голосовое бухгалтерии (не радиопередача, телефон!)
+            # перехватывало owner беда на "foreign" — под конец реплики стартовала чужая «магнитола»
+            # («cab_bed: switch foreign», реплика обрезана на стриме) — buh из гейта убран: телефон
+            # бухгалтерии гейт не открывает (счётчик voices ниже buh считает по-прежнему).
             _nm = Path(path).name
             if (self.cfg or {}).get("cab_bed_pilot") and \
-                    (actor or _nm in ("_foreign.wav", "_murmur.wav") or "buh" in str(path)):
+                    (actor or _nm in ("_foreign.wav", "_murmur.wav")):
                 try:
                     import cab_bed
                     if not cab_bed._wd_started:
@@ -2147,7 +2150,13 @@ class Operator:
             # 15.11 (ревью Клода, стенд seed 7/21): мат в эфире БЕЗ адресата (анекдот «медведь на мине»)
             # — не обида. Добродушная отбивка (своего пула пока нет — player/ack), дружбу не трогает.
             # 2-й круг: на ВОПРОС («Иди ты! Серьёзно?») «принял» не годится — честное «не знаю».
-            group, kind = "player", ("dunno" if question else "swear")
+            # 28.11 (решение Шефа, экзамен-800 v3): пул intent/swear («какой мудак придумал сужение» —
+            # эфир добродушно подхватывает возмущение, реплики чистые). Пула ещё нет в озвучке —
+            # прежний маршрут player/dunno|swear. swear_q (сочувствие на мат-вопрос) не трогаем.
+            if reaction_pool("intent", "swear"):
+                group, kind = "intent", "swear"
+            else:
+                group, kind = "player", ("dunno" if question else "swear")
         elif intent and intent.startswith("graf_") and reaction_pool("graf", intent[5:]):
             group, kind = "graf", intent[5:]              # the dog: only Vera answers (who = vera)
         elif intent in ("stream_on", "stream_off"):
@@ -2465,7 +2474,11 @@ class Operator:
         for a in here:
             if self.rollcalled.get(a, 0) > now or self.deck.offline(a):
                 continue
-            pick = line_of("world", "rollcall", a) or line_of("player", "greet", a)
+            # 28.11 (экзамен-800 v3): пул intent/who («Я тут, в хвосте твоём») дополняет перекличку —
+            # чередуем с world/rollcall, старое поведение (greet-фолбэк) не ломается
+            pick = (line_of("intent", "who", a) if random.random() < 0.5 else None) \
+                or line_of("world", "rollcall", a) or line_of("intent", "who", a) \
+                or line_of("player", "greet", a)
             if not pick:
                 continue
             if done and not PLAYER.idle(random.uniform(0.6, 1.5)):
@@ -2529,7 +2542,21 @@ class Operator:
         The same line is repeated twice at most; the third "повтори" gets silence. Out of range = silence."""
         a = who or PLAYER.last_said
         if not a or a not in PLAYER.said:
-            log(f"повтори: {'у ' + a + ' ' if a else ''}нечего повторять")
+            # 28.11 (экзамен-800 v3): пул intent/repeat («не расслышал, повтори») — вместо тишины
+            # водитель сам просит повторить. Пула ещё нет в озвучке — прежняя тишина.
+            pool = reaction_pool("intent", "repeat")
+            if self.deck.allowed is not None:
+                pool = [x for x in pool if x[0] in self.deck.allowed]
+            pool = [x for x in pool if not self.deck.offline(x[0])]
+            if pool:
+                actor, wav = random.choice(fresh_first(pool))
+                heard(wav)
+                log(f"повтори: нечего повторять — {actor} просит повторить сам")
+                if PLAYER.file(wav, actor) == "ok":
+                    self.deck.on_air.add(actor)
+                    self.on_air = True
+            else:
+                log(f"повтори: {'у ' + a + ' ' if a else ''}нечего повторять")
             return
         if self.deck.offline(a) or (self.deck.allowed is not None
                                     and a not in (self.deck.allowed | self.deck.allowed_far)):
@@ -2849,7 +2876,9 @@ class Operator:
         try:
             x, sr = sf.read(wav, dtype="float32")
             tmp = ROOT / "_foreign.wav"
-            sf.write(tmp, degrade(x, sr, random.uniform(0.5, 0.9)), sr)
+            # 28.11 вечер (решение Шефа по разбору стрима #19): проезжих слышно ещё лучше —
+            # дистанция degrade сужена до 0.25–0.5 (голос громче, помех и выпадений меньше)
+            sf.write(tmp, degrade(x, sr, random.uniform(0.25, 0.5)), sr)
         except Exception as e:
             log(f"иностранец не ответил: {e!r}")
             return
@@ -2866,7 +2895,7 @@ class Operator:
         import intents
         _, group, kind, prefer, who = self.pending
         self.pending = None
-        if kind == "swear" or (kind in ("rude", "mock") and getattr(self, "reply_attached", False)):
+        if (kind == "swear" and group == "player") or (kind in ("rude", "mock") and getattr(self, "reply_attached", False)):
             # 22.11 (решение Дмитрия, экзамен-2 «Мат/дружба»): брань/мат БЕЗ распознанного адресата —
             # это крик в эфир, не персональное оскорбление: дружбу не трогаем, ответа нет, тихий игнор.
             # Адресная брань (позывной в тексте, reply_attached=False) и flare-перепалки не меняются.
@@ -3928,22 +3957,30 @@ def single_instance(port, quit_only=False, takeover=False):
 
 
 def ptt_test():
-    import pygame
-    pygame.init()
-    pygame.joystick.init()
-    js = {}
+    """Печатает каждое нажатие кнопки руля (диагностика тангенты). 28.11: переведено с pygame на
+    winmm — в frozen-exe pygame нет (radio.spec excludes), а --ptt-test нужен именно в exe.
+    Та же пара (_winmm_buttons, winmm) обслуживает и боевой PTT, и диалог переназначения."""
+    mm = ctypes.WinDLL("winmm")
     print("Нажимай кнопки на руле, Ctrl+C - выход.")
+    prev, known = {}, set()
     while True:
-        for e in pygame.event.get():
-            if e.type == pygame.JOYDEVICEADDED:
-                j = pygame.joystick.Joystick(e.device_index)
-                js[j.get_instance_id()] = j
-                print("устройство:", j.get_name())
-            elif e.type == pygame.JOYBUTTONDOWN:
-                name = js[e.instance_id].get_name() if e.instance_id in js else "?"
-                line = f"{name}: кнопка {e.button} (в controls.sii ETS2 это joy.b{e.button + 1})"
-                print(line, flush=True)
-                log("ptt-test " + line)
+        try:
+            devs = _winmm_buttons(mm)
+        except Exception as e:
+            print(f"winmm: {e!r}", flush=True)
+            time.sleep(1.0)
+            continue
+        for i, (name, mask) in devs.items():
+            if name not in known:
+                known.add(name)
+                print("устройство:", name, flush=True)
+            new = mask & ~prev.get(i, 0)
+            prev[i] = mask
+            for b in range(32):
+                if new >> b & 1:
+                    line = f"{name}: кнопка {b} (в controls.sii ETS2 это joy.b{b + 1})"
+                    print(line, flush=True)
+                    log("ptt-test " + line)
         time.sleep(0.01)
 
 
@@ -5562,6 +5599,17 @@ def main(argv):
                 ready = next((q for q in wq if (q[1] in ("meet_again", "teleport", "vityok_wedding", "dlc_iceland",
                                                        "calm_vityok") or q[2] in deck.on_air)
                               and (hush or q[1].startswith("warn_") or driving_s >= wq_until)), None)
+                if ready and ready[1] == "meet_again" and \
+                        time.monotonic() - getattr(PLAYER, "spoke_at", {}).get(ready[2], -1e9) < 600.0:
+                    # 28.11 вечер (стрим #19, 20:17:41 — «Профессор здоровается после того, как я с ним
+                    # уже поговорил»): meet_again встало в очередь встречи ДО диалога, а прозвучало
+                    # сразу после его последнего ответа. Заплатка (решение Шефа): повторное приветствие
+                    # не играем, если актёр отвечал в диалоге меньше 10 минут назад (настоящие секунды;
+                    # монotonic, пауза игры на длительность запрета не влияет — только свежесть эфира).
+                    wq.remove(ready)
+                    log(f"эфир: {ready[0]}/{ready[1]} ({ready[2]}) пропущен — свежий диалог, "
+                        f"повторное приветствие не нужно")
+                    ready = None
                 if ready and driving_s > 4:
                     if hush:
                         # 11.11: «помолчим» — приветствия не доигрываем и не копим, пропускаем; остальное ждёт конца тишины
@@ -5677,7 +5725,9 @@ def main(argv):
                         heard(wav)
                         x, sr = sf.read(wav, dtype="float32")
                         tmp = ROOT / "_foreign.wav"
-                        sf.write(tmp, degrade(x, sr, random.uniform(0.6, 1.2)), sr)
+                        # 28.11 вечер (решение Шефа по разбору стрима #19): дистанция degrade
+                        # сужена до 0.3–0.6 — проезжий слышнее, помех и выпадений меньше
+                        sf.write(tmp, degrade(x, sr, random.uniform(0.3, 0.6)), sr)
                         log(f"эфир: проезжий иностранец ({lang}, вы в стране {COUNTRY_RU.get(country, country or 'неизвестной')})")
                         if OVERLAY:
                             # 23.11 (стрим #14): субтитр = русский перевод реплики (поле "ru"), как в foreign_reply,
