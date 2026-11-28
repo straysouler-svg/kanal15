@@ -44,7 +44,8 @@ _state = {"cafes": None, "cities": None, "radius": RADIUS_M, "play_fn": None,
           "play_log": [],         # monotonic звучаний за последний час
           "next_allowed": 0.0,
           "queued": None,         # D2: одна ждущая реклама (n кафе)
-          "_playing": False,      # 27.11: играет напрямую через sd.play (мимо PLAYER) — пауза обрывает
+          "_playing": False,      # 27.11: играет напрямую через sd.play (мимо PLAYER) — пауза обрывает;
+                                  # 28.11: сбрасывается по таймеру длительности, когда реклама доиграла сама
           "events": [], "_inited": False, "disabled": False}
 
 
@@ -114,6 +115,19 @@ def _default_play(path):
     vol = 0.0 if cb_radio.TRAY_STATE.get("muted") else float((player.cfg or {}).get("volume", 0.8))
     x, sr = sf.read(path, dtype="float32")
     sd.play(x * vol, sr, device=(player.cfg or {}).get("device"))
+    _arm_finished(len(x) / sr)
+
+
+def _arm_finished(sec):
+    """28.11: sd.play без callback не сообщает о конце — снимаем _playing по таймеру длительности
+    (+0.5 с запаса), чтобы естественное окончание не выглядело как «прервано» в stop().
+    Семантика stop() не меняется: обрыв на паузе по-прежнему режет звук через sd.stop()."""
+    def done():
+        with _lock:
+            _state["_playing"] = False
+    t = threading.Timer(max(0.0, sec) + 0.5, done)
+    t.daemon = True
+    t.start()
 
 
 def _city_coords():

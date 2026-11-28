@@ -3621,9 +3621,8 @@ def _horn_pick(mouth, who, ignore_done=False):
     if who and who in here:
         dd = w.distance(who)
         return who, None if dd is None else dd * w.range
-    order = [who] if who in here else here           # прямой адресат первым, дальше вся колода в зоне
     best = None
-    for a in dict.fromkeys(order):
+    for a in dict.fromkeys(here):                    # прямой адресат ушёл выше return'ом — тут вся колода в зоне
         if a not in here or (a in HORN_DONE and not ignore_done):
             continue
         dd = w.distance(a)
