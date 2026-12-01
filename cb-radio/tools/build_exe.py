@@ -3,6 +3,7 @@
 Needs: release/<variant>/CB-Radio made by pack_release.py (the air in Opus, phrases, map, config, plugin, art).
 Steps: PyInstaller CB-Radio.exe (onedir) -> fix old VC runtime DLLs -> app folder + whisper-small model ->
 payload.zip -> PyInstaller CB-Radio-Setup*.exe (onefile, windowed, splash) with payload inside."""
+import os
 import shutil
 import subprocess
 import sys
@@ -13,11 +14,23 @@ CB = Path(__file__).resolve().parents[1]
 BASE = CB.parent
 BUILD = BASE / "build"
 PY = BUILD / "venv" / "Scripts" / "python.exe"
-MODEL = next((Path.home() / ".cache" / "huggingface" / "hub" / "models--Systran--faster-whisper-small" / "snapshots").glob("*"))
-SYS32 = Path(r"C:\Windows\System32")
+SYS32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"   # 29.11 (аудит A.18): без хардкода диска
+WHISPER_CACHE = (Path.home() / ".cache" / "huggingface" / "hub"
+                 / "models--Systran--faster-whisper-small" / "snapshots")
 PYI_COOKIE = b"MEI\x0c\x0b\x0a\x0b\x0e"
 import json as _json
 VER = _json.loads((CB / "version.json").read_text(encoding="utf-8"))
+
+
+def whisper_model():
+    """Папка кэша whisper-small. 29.11 (аудит A.18): поиск вынесен из уровня импорта — раньше отсутствие
+    кэша роняло скрипт голым StopIteration до любого понятного сообщения."""
+    try:
+        return next(WHISPER_CACHE.glob("*"))
+    except StopIteration:
+        raise SystemExit(f"Не найден кэш модели whisper-small: {WHISPER_CACHE}\n"
+                         "Сначала запусти рацию из исходников и нажми тангенту (модель скачается один раз), "
+                         "либо положи модель в этот кэш вручную.")
 README = """# Канал 15 — мультиплеер для интровертов
 
 Версия {ver} от {date}. Что нового — CHANGELOG.md.
@@ -31,7 +44,7 @@ README = """# Канал 15 — мультиплеер для интроверт
 Проект бесплатный. Если захочется поддержать — пункт «☕ На токены и хлебушек» в меню значка рации.
 
 Музыка в кабинах: см. CREDITS.md. Карта городов: координаты из игры и © участники OpenStreetMap.
-Голоса сгенерированы ИИ (ElevenLabs, OpenAI gpt-audio), песни — Google Lyria. Распознавание речи — Whisper (MIT) и GigaAM (MIT, Сбер).
+Голоса сгенерированы ИИ (ElevenLabs, OpenAI gpt-audio), песни — Google Lyria и ElevenLabs Music. Распознавание речи — Whisper (MIT) и GigaAM (MIT, Сбер).
 Только для личного некоммерческого использования.
 """
 
@@ -98,7 +111,7 @@ def build_app(variant):
         shutil.copy2(SYS32 / dll, app / "installer" / "plugins" / "vc" / dll)
     shutil.copy2(rel / "installer" / "icon.png", app / "installer" / "icon.png")
     shutil.copy2(BUILD / "dist" / "Uninstall.exe", app / "Uninstall.exe")
-    shutil.copytree(MODEL, app / "models" / "whisper-small")
+    shutil.copytree(whisper_model(), app / "models" / "whisper-small")
     who = {"kirill": "Обращения к игроку: Кирилл, Сиди-Посиди.",
            "alive": "Обращения к игроку: Алексей, Лёха, «Пятьдесят пятый»."}.get(variant, "Водители обращаются к тебе без имени.")
     (app / "README.md").write_text(README.format(who=who, ver=VER["version"], date=VER["date"]), encoding="utf-8")
@@ -143,7 +156,9 @@ def build_setup(variant, payload):
     spec = BUILD / f"setup_{variant}.spec"
     spec.write_text(f'''
 a = Analysis([r"{CB / "tools" / "setup_app.py"}"], pathex=[r"{CB / "tools"}", r"{CB}"],
-             hiddenimports=["release_installer", "mic", "gamecheck", "sounddevice", "_sounddevice_data", "pynput.keyboard", "pynput.mouse"],
+             hiddenimports=["release_installer", "mic", "gamecheck", "sounddevice", "_sounddevice_data",
+                            "pynput.keyboard", "pynput.mouse", "pynput._util.win32",
+                            "pynput.keyboard._win32", "pynput.mouse._win32"],
              datas=[(r"{art}", "art")], excludes=["numpy", "scipy"])
 a.datas = [d for d in a.datas]
 splash = Splash(r"{art / "banner.png"}", binaries=a.binaries, datas=a.datas, text_pos=(24, 188), text_size=9,

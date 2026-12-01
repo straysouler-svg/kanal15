@@ -5,6 +5,7 @@
 Нужен пакет pystray (+ Pillow). Без него рация работает как раньше, в консоли."""
 import json
 import os
+import sys
 import threading
 import traceback
 from pathlib import Path
@@ -51,7 +52,19 @@ def start(cfg, cfg_file, log_file, root, names, version="?"):
     base = _base(root)
 
     def save_cfg():
-        try:
+        # 29.11 (предрелизный аудит B.19): config.json пишем через атомарную update_cfg главного
+        # модуля (json_store + CFG_LOCK — трей больше не гоняется с главным циклом за файлом).
+        # БЕЗ import cb_radio: в exe/ярлыке главный модуль — __main__, повторный import исполнил бы
+        # весь cb_radio.py вторым экземпляром (та же ловушка, что чинили в ads.py).
+        main_mod = sys.modules.get("cb_radio") or sys.modules.get("__main__")
+        upd = getattr(main_mod, "update_cfg", None) if main_mod is not None else None
+        if upd is not None:
+            try:
+                upd(lambda cur: cur.__setitem__("volume", cfg["volume"]))
+                return
+            except Exception:
+                pass
+        try:                                  # запасной путь: главный модуль без update_cfg
             cur = json.loads(cfg_file.read_text(encoding="utf-8-sig")) if cfg_file.exists() else {}
             cur["volume"] = cfg["volume"]
             cfg_file.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -85,10 +98,42 @@ def start(cfg, cfg_file, log_file, root, names, version="?"):
                 pass
         return f
 
+    def changelog(icon, item):
+        # 29.11 (предрелизный аудит B.19): в zip-сборке CHANGELOG.md нет — понятное уведомление
+        # вместо молчания; чистая Windows 11 не знает ассоциацию .md — fallback через notepad.exe.
+        p = root / "CHANGELOG.md"
+        if not p.exists():
+            try:
+                (HOOKS.get("log") or (lambda m: None))("что нового: CHANGELOG.md в эту сборку не входит")
+            except Exception:
+                pass
+            notify("Файл «Что нового» (CHANGELOG.md) в эту сборку не входит.")
+            return
+        try:
+            os.startfile(str(p))
+        except OSError:
+            try:
+                import subprocess
+                subprocess.Popen(["notepad.exe", str(p)])
+            except OSError:
+                pass
+
     def quit_(icon, item):
         STATE["quit"] = True                  # the main loop saves the world and exits...
         icon.visible = False
-        threading.Timer(4.0, os._exit, (0,)).start()   # ...unless it is busy playing a long scene: then just go
+
+        def _bye():
+            # 29.11 (предрелизный аудит A.15): os._exit обходит atexit(_flush_log) — буфер журнала
+            # терял последние ~2 с записей. Сначала флаш через главный модуль (БЕЗ повторного
+            # import cb_radio — в exe он живёт как __main__), потом выход.
+            main_mod = sys.modules.get("cb_radio") or sys.modules.get("__main__")
+            flush = getattr(main_mod, "_flush_log", None) if main_mod is not None else None
+            try:
+                if flush:
+                    flush()
+            finally:
+                os._exit(0)
+        threading.Timer(4.0, _bye).start()   # ...unless it is busy playing a long scene: then just go
 
     def inside_text(item):
         who = [names.get(k, k) for k in STATE["inside"]]
@@ -158,9 +203,14 @@ def start(cfg, cfg_file, log_file, root, names, version="?"):
         Menu.SEPARATOR,
         Item("Переназначить кнопку рации…",
              lambda icon, item: threading.Thread(target=hook("ptt_rebind"), daemon=True).start()),
-        Item("Исправить плагин телеметрии", lambda icon, item: hook("plugin_install")(),
+        # 29.11 (предрелизный аудит B.19): plugin_install/admin_fix ждут UAC/PowerShell
+        # (run_admin_ps wait=True до 120 с) — из message-loop потока pystray весь трей висел.
+        # В фоновый поток, как «Отправить журнал»/«Переназначить кнопку».
+        Item("Исправить плагин телеметрии",
+             lambda icon, item: threading.Thread(target=hook("plugin_install"), daemon=True).start(),
              visible=lambda i: bool(hook("plugin_needed", False)())),
-        Item("Снять с игры запуск от администратора", lambda icon, item: hook("admin_fix")(),
+        Item("Снять с игры запуск от администратора",
+             lambda icon, item: threading.Thread(target=hook("admin_fix"), daemon=True).start(),
              visible=lambda i: hook("admin_state", None)() == "flag"),
         Item("Перезапустить рацию с правами администратора", lambda icon, item: hook("admin_restart")(),
              visible=lambda i: hook("admin_state", None)() == "restart"),
@@ -184,7 +234,7 @@ def start(cfg, cfg_file, log_file, root, names, version="?"):
             Item("Проверить сейчас", lambda icon, item: hook("upd_check")(), enabled=lambda i: bool(hook("upd_enabled", False)())),
             Item("Обновлять автоматически", lambda icon, item: hook("upd_auto")(),
                  checked=lambda i: bool(hook("upd_auto_on", True)())),
-            Item("Что нового…", lambda icon, item: hook("changelog")()))),
+            Item("Что нового…", changelog))),
         Menu.SEPARATOR,
         # 2026-11-07 (user): a quiet voluntary donation link, nothing more - no pop-ups, no reminders, ever
         Item("☕ На токены и хлебушек", open_url(cfg.get("donate_url") or DONATE_URL)),

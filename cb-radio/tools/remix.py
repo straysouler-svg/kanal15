@@ -5,6 +5,9 @@ No API calls, no credits.
   remix.py boroda ...   only lines of the given actor(s)
   remix.py --backup     first copy the current wavs to audio/_backup_<time>
   remix.py --nocab      render without the cab background (old sound)
+  remix.py --with-music bake the cab music into the wavs (30.11: по умолчанию музыка НЕ
+                        запекается — она живёт в движковом беде cab_bed; --nomusic = no-op)
+  graf/voice            склеивается с лаем Графа (audio/fx/graf_bark_2.wav), как graf_voice_bark.py
 """
 import json
 import shutil
@@ -70,16 +73,26 @@ def forced_cab(c, force):
     return c
 
 
-def render(x, actor, far, rng, use_cab=True, force=None, no_music=False):
+def render(x, actor, far, rng, use_cab=True, force=None, no_music=True, ptt_fx=None):
     if actor.get("fx") == "phone":
         return phone(x)
     cab_spec = forced_cab(actor.get("cab"), force) if use_cab else None
     if no_music and cab_spec:
         # 25.11 (cab_bed_pilot): music-экстра уходит в движковый бед — в wet её не запекаем (иначе двойная музыка)
+        # 01.12 (стрим #20): и bark — лай Графа звучит в cb_radio.py вторым актёром (_mix_graf_bark);
+        # запечённый + живой = двойной лай в одной реплике. whine (скулёж) остаётся в wet.
         cab_spec = dict(cab_spec)
-        cab_spec["extras"] = [e for e in cab_spec.get("extras", []) if e.get("kind") != "music"]
+        cab_spec["extras"] = [e for e in cab_spec.get("extras", []) if e.get("kind") not in ("music", "bark")]
     x2 = cab.with_bed(x, cab_spec, rng)
-    return g.radio(x2, dict(actor.get("radio", {}), far=far), rng)
+    rcfg = dict(actor.get("radio", {}), far=far)
+    if ptt_fx is not None:
+        rcfg["ptt_fx"] = bool(ptt_fx)
+    return g.radio(x2, rcfg, rng)
+
+
+def want_ptt(key, actor):
+    """Проезжим x_* с включённым ptt_fx — реальная тангента вместо синтетического клика/хвоста."""
+    return key.startswith("x_") and actor.get("radio", {}).get("ptt_fx") is not False
 
 
 def seed(*parts):
@@ -88,6 +101,9 @@ def seed(*parts):
 
 def main(argv):
     use_cab = "--nocab" not in argv
+    # 30.11 (стрим #20): музыка живёт в движковом беде (cab_bed) и в wet НЕ запекается — это дефолт;
+    # --with-music возвращает старое поведение, --nomusic оставлен для совместимости (no-op)
+    no_music = "--with-music" not in argv
     only = {x for x in argv if not x.startswith("--")} or None
     data = json.loads((ROOT / "phrases" / "level3_eleven.json").read_text(encoding="utf-8"))
     actors = data["actors"]
@@ -112,7 +128,9 @@ def main(argv):
             out = (A / "level3_clean" / key / f"{i:02d}_dropped.wav") if i in drop else (A / "level3" / key / f"{i:02d}.wav")
             item = a["phrases"][i - 1]
             force = item.get("cab") if isinstance(item, dict) else None
-            sf.write(out, render(dry(mp3), a, False, seed(key, i), use_cab, force), g.SR)
+            sf.write(out, render(dry(mp3), a, False, seed(key, i), use_cab, force,
+                                 no_music=no_music,
+                                 ptt_fx=True if want_ptt(key, a) else None), g.SR)
             n += 1
     # scenes
     for sid, lines in data.get("scenes", {}).items():
@@ -122,19 +140,32 @@ def main(argv):
             mp3 = src(A / "scenes" / sid / f"{i:02d}", actors[ln["actor"]])
             if mp3:
                 sf.write(A / "scenes" / sid / f"{i:02d}.wav",
-                         render(dry(mp3), actors[ln["actor"]], ln.get("far", False), seed(sid, i), use_cab, ln.get("cab")), g.SR)
+                         render(dry(mp3), actors[ln["actor"]], ln.get("far", False), seed(sid, i), use_cab, ln.get("cab"),
+                                no_music=no_music,
+                                ptt_fx=True if want_ptt(ln["actor"], actors[ln["actor"]]) else None), g.SR)
                 n += 1
     # reactions
     def render_reactions(group, kind, lines):
         nonlocal n
+        # 30.11 (стрим #20): graf/voice — СНАЧАЛА лай Графа, потом Вера (как tools/graf_voice_bark.py),
+        # иначе полный прогон remix затирал склейку сухим голосом
+        bark = None
+        if group == "graf" and kind == "voice" and (A / "fx" / "graf_bark_2.wav").exists():
+            bark = dry(A / "fx" / "graf_bark_2.wav")
         for i, ln in enumerate(lines, 1):
             if only and ln["actor"] not in only:
                 continue
             mp3 = src(A / "reactions" / group / kind / f"{i:02d}", actors[ln["actor"]])
             if mp3:
+                x = dry(mp3)
+                if bark is not None:
+                    x = np.concatenate([bark / (np.abs(bark).max() + 1e-9) * 0.55,
+                                        np.zeros(int(0.25 * g.SR), np.float32),
+                                        x / (np.abs(x).max() + 1e-9) * 0.9]).astype(np.float32)
                 sf.write(A / "reactions" / group / kind / f"{i:02d}.wav",
-                         render(dry(mp3), actors[ln["actor"]], ln.get("far", False), seed(group, kind, i), use_cab,
-                                ln.get("cab")),
+                         render(x, actors[ln["actor"]], ln.get("far", False), seed(group, kind, i), use_cab,
+                                ln.get("cab"), no_music=no_music,
+                                ptt_fx=True if want_ptt(ln["actor"], actors[ln["actor"]]) else None),
                          g.SR)
                 n += 1
 

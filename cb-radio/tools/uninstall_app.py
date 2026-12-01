@@ -1,6 +1,7 @@
 """CB-рация: деинсталлятор (Uninstall.exe в папке программы, 2026-11-04). Removes every trace the installer left:
 the program folder (logs, state), desktop + Start menu shortcuts, the «Programs and Features» entry, and the
 telemetry plugin in the game - only if WE put it there (install.json says so). Settings can be kept."""
+import base64
 import json
 import os
 import shutil
@@ -89,7 +90,7 @@ class Uninstall:
                 except Exception as e:  # noqa: BLE001
                     ok, why = False, repr(e)
                 if not ok:
-                    notes.append("плагин не удалился (закрой игру и удали его вручную): " + pl)
+                    notes.append(f"плагин не удалился ({why}; закрой игру и удали его вручную): {pl}")
         remove_registry()
         keep = APP.parent / "CB-Radio-настройки"
         if self.keep.get() and (APP / "config.json").exists():
@@ -102,8 +103,12 @@ class Uninstall:
                 notes.append(f"не сохранил настройки: {e}")
         # only what the installer put here + what the radio itself creates; folders only if empty afterwards
         me = Path(sys.executable).resolve()
-        made = ["cb_radio.log", "state.json", "world_state.json", "last_ptt.wav", "last_ptt_boosted.wav",
-                "_foreign.wav", "_murmur.wav", "map/hazards.json", "install.json"]
+        # 29.11 (аудит A.17): дополнены журналы/краш-файлы, стейты дружбы/квестов/донатов/зрителей и их .bak
+        made = ["cb_radio.log", "cb_radio_errors.log", "cb_radio_archive.log", "crash.log", "crash_seen.json",
+                "state.json", "world_state.json", "world_state.json.bak", "bonds.json", "bonds.json.bak",
+                "quest_state.json", "donations_state.json", "viewers_state.json", "notes.log",
+                "last_ptt.wav", "last_ptt_boosted.wav", "_foreign.wav", "_murmur.wav",
+                "map/hazards.json", "map/hazards.json.bak", "install.json"]
         for rel in self.m.get("files", []) + made:
             f = APP / rel
             if f.resolve() == me:
@@ -113,15 +118,31 @@ class Uninstall:
             except OSError:
                 notes.append(f"не удалил {rel}")
         # folders that only the radio and its updates fill (updates add files the install list doesn't know)
-        if (APP / "CB-Radio.exe").exists() and APP.name.lower() == "cb-radio":
-            for sub in ("update", "reports", "app", "audio", "phrases", "map", "installer", "models", "_internal"):
+        # 29.11 (аудит A.17): имя папки НЕ проверяем — пользователь мог её переименовать; опора на CB-Radio.exe
+        if (APP / "CB-Radio.exe").exists():
+            for sub in ("update", "reports", "app", "audio", "phrases", "map", "installer", "models", "_internal",
+                        "music", "ads", "bench", "subs"):
                 shutil.rmtree(APP / sub, ignore_errors=True)
         for d in sorted((q for q in APP.rglob("*") if q.is_dir()), key=lambda q: -len(q.parts)):
             try:
                 d.rmdir()                                  # only empty folders
             except OSError:
                 pass
-        subprocess.Popen(f'cmd /c ping -n 3 127.0.0.1 >nul & del /f /q "{me}" & rmdir "{APP}"', shell=True,
+        # 29.11 (аудит A.17): самоудаление без shell=True — путь со спецсимволами (&, %, ", пробелы, кириллица)
+        # больше не инъецируется в cmd: команда PowerShell кодируется в UTF-16LE base64 (-EncodedCommand),
+        # а кавычки внутри пути экранируются удвоением. Wait-Process ждёт выхода деинсталлятора, иначе
+        # запущенный Uninstall.exe был бы заблокирован и папка осталась бы недоудалённой.
+        def _q(p):                                           # PowerShell single-quoted string
+            return "'" + str(p).replace("'", "''") + "'"
+        # 29.11 (аудит, blocker): папку установки сносим ТОЛЬКО если она пустая — -Recurse снесла бы
+        # чужие пользовательские файлы, если рядом с рацией лежало что-то ещё (как старый rmdir на L128)
+        ps = (f"Wait-Process -Id {os.getpid()} -Timeout 30 -ErrorAction SilentlyContinue; "
+              f"Remove-Item -LiteralPath {_q(me)} -Force -ErrorAction SilentlyContinue; "
+              f"if (-not (Get-ChildItem -LiteralPath {_q(APP)} -Force -ErrorAction SilentlyContinue | "
+              f"Select-Object -First 1)) {{ Remove-Item -LiteralPath {_q(APP)} -Force -ErrorAction SilentlyContinue }}")
+        enc = base64.b64encode(ps.encode("utf-16-le")).decode("ascii")
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                          "-EncodedCommand", enc],
                          creationflags=0x08000000, cwd=os.environ.get("TEMP", "C:\\"))
         self.status.config(text="«Канал 15» удалён." + ("\n" + "\n".join(notes) if notes else ""), fg="#b5bd68")
         self.root.after(2500 if not notes else 8000, self.root.destroy)

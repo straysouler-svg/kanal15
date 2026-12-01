@@ -27,15 +27,31 @@ class Company:
     def __init__(self, log=print, check_every=30.0):
         self.log, self.check_every = log, check_every
         self.offers, self.hired, self.deliveries = [], {}, []
+        # 29.11 (аудит B.16): _read() мутирует deliveries/hired в фоновом потоке, главный цикл
+        # читает/очищает — под локом; доставки забираются атомарно через pop_deliveries()
+        self._lock = threading.Lock()
         self.cities = set()
         self.game_time = None
         self._mtime, self._next, self._busy = None, 0.0, False
         self._profit_counts = None
         self.ok = savegame.SAVES.exists()
 
+    def pop_deliveries(self):
+        """Атомарно забрать и очистить накопившиеся доставки (главный цикл). Раньше было
+        `deliv_pending += deliveries; deliveries.clear()` — доставка, дописанная фоновым _read
+        между этими строками, терялась (аудит B.16)."""
+        with self._lock:
+            out, self.deliveries = self.deliveries, []
+            return out
+
     def poll(self):
         """Call often; starts a background re-read when a newer save appears."""
-        if not self.ok or self._busy or time.monotonic() < self._next:
+        if not self.ok:
+            # 29.11 (аудит B.16): ленивое пересканирование — при старте рации сейвов могло не быть
+            self.ok = savegame.saves_dir().exists()
+            if not self.ok:
+                return
+        if self._busy or time.monotonic() < self._next:
             return
         self._next = time.monotonic() + self.check_every
         try:
@@ -54,7 +70,8 @@ class Company:
             units = savegame.parse(savegame.decrypt(p.read_bytes()))
             self._digest(units)
             self._mtime = m
-            n = len(self.hired)
+            with self._lock:
+                n = len(self.hired)
             drv = "твой водитель" if n == 1 else ("твоих водителя" if 2 <= n <= 4 else "твоих водителей")
             self.log(f"компания: сохранение {p.parent.name} — {len(self.offers)} рейсов на бирже, "
                      f"{n} {drv} в рейсах")
@@ -78,7 +95,6 @@ class Company:
         player = (u.get("player") or [{}])[0]
         mine = set(player.get("drivers") or [])
         econ = (u.get("economy") or [{}])[0]
-        self.game_time = econ.get("game_time")
         hired, counts, new_deliv = {}, {}, []
         logs = {pl["_id"]: pl for pl in u.get("profit_log", [])}
         entries = {e["_id"]: e for e in u.get("profit_log_entry", [])}
@@ -103,9 +119,11 @@ class Company:
                                       "from": last.get("source_city"), "to": last.get("destination_city"),
                                       "revenue": last.get("revenue", 0), "cargo": last.get("cargo")})
         self.cities = {_city_of(c["_id"]) for c in u.get("company", [])} - {""}   # the map the player owns
-        self.offers, self.hired = offers, hired
-        self._profit_counts = counts
-        self.deliveries.extend(new_deliv)
+        with self._lock:                     # 29.11 (аудит B.16): обмен shared-состоянием — под локом
+            self.game_time = econ.get("game_time")
+            self.offers, self.hired = offers, hired
+            self._profit_counts = counts
+            self.deliveries.extend(new_deliv)
 
     def progress(self, h, game_min):
         """0..1 along his job, estimated from the start time and the planned distance."""

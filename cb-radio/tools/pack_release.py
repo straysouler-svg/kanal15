@@ -5,6 +5,7 @@ What goes in: only what the radio plays (Opus .ogg, mono 48 kHz), the code, phra
 What never goes in: Сорока (Tatiana's voice is personal), API keys, the user's state/logs/fines map, sources,
 backups, samples, music sources, game files. Lines that call the player «Железяка» are replaced by the variant;
 if a line has no voiced variant yet it is left out (never ships the user's handle)."""
+import copy
 import json
 import os
 import shutil
@@ -43,13 +44,63 @@ README = r"""# CB-рация для Euro Truck Simulator 2
 
 ## Благодарности
 Музыка в кабинах: см. CREDITS.md. Карта городов: координаты из игры и © участники OpenStreetMap.
-Голоса сгенерированы ИИ (ElevenLabs, OpenAI gpt-audio), песни — Google Lyria.
+Голоса сгенерированы ИИ (ElevenLabs, OpenAI gpt-audio), песни — Google Lyria и ElevenLabs Music.
 Распознавание речи — Whisper (MIT, OpenAI) и GigaAM v3 (MIT, © GigaChat Team / Сбер); рантайм sherpa-onnx — Apache-2.0 (k2-fsa).
 Только для личного некоммерческого использования.
 """
 
 
+# 29.11 (предрелизный аудит A.1): публичный config.json собирается ТОЛЬКО из этого шаблона с безопасными
+# дефолтами — личный cb-radio/config.json разработчика в релиз больше не читается (оттуда утекали actors_off,
+# стримерские тайминги, overlay.enabled=true и 11 включённых пилотов, включая donation_pilot с сетевым опросом).
+# Структура сверена с DEFAULT_CFG cb_radio.py.
+# 30.11 (решение Шефа о составе публичных пилотов): True — gigaam_pilot (без модели стартовая самопроверка
+# Ears._bench сама отключит его — решение Дмитрия 24.11), horn_pilot, hooks_pilot, arcs_pilot, cab_bed_pilot,
+# ads_pilot; False — все стримерские (voicedsp/streambot/stream_mode/donation/stream_greet/stream_news/
+# stream_viewers/stream_donate_pitch) и прочие необкатанные.
+PUBLIC_CFG = {
+    "actors_off": [],
+    "gap_min_s": 300,
+    "gap_max_s": 720,
+    "first_after_s": [60, 180],
+    "volume": 0.8,
+    "device": None,
+    "require_engine_on": True,
+    "kerchunk_gap_s": [100, 320],
+    "greet_reply_chance": 0.85,
+    "foreign_per_hour": 14.0,
+    "foreign_night_factor": 0.85,
+    "ptt": {"device": "", "button": None},
+    "mic": {"enabled": True, "device": "", "model": "small"},
+    "ptt_sounds": {"press": "beep", "release": "roger", "volume": 0.5},
+    "world": {"enabled": True, "range_m": 12000, "spawn_after_quiet_s": 150,
+              "cooldown_s": 3600, "companion_chance": 0.25},
+    "enter_cue": True,
+    "air": "normal",
+    "static": "low",
+    "overlay": {"enabled": False, "port": 47823},
+    "convoy": {"bind": "127.0.0.1", "pin": "", "host": "127.0.0.1:47821"},
+    "lock_port": 47819,
+    "gigaam_pilot": True,
+    "horn_pilot": True,
+    "hooks_pilot": True,
+    "arcs_pilot": True,
+    "voicedsp_pilot": False,
+    "streambot_pilot": False,
+    "stream_mode_pilot": False,
+    "donation_pilot": False,
+    "stream_greet_pilot": False,
+    "stream_news_pilot": False,
+    "stream_viewers_pilot": False,
+    "stream_donate_pitch_pilot": False,
+    "cab_bed_pilot": True,
+    "ads_pilot": True,
+    "update": {"url": "", "channel": "public", "auto": True},
+}
+
+
 CACHE = Path(__file__).resolve().parents[2] / "build" / "opus_cache"
+MUSIC_SKIP_PREFIXES = ("fonoteka_", "night_", "drums_")   # 29.11: в поставку не идут (фонотека эфира, ночной пул, барабанные нарезки)
 VARIANT = [None]
 
 
@@ -152,6 +203,8 @@ def main(variant):
         for f in sorted((A / sub).rglob("*.wav")):
             rel = f.relative_to(A).with_suffix("").as_posix()
             parts = rel.split("/")
+            if any(p.startswith("_") for p in parts[:-1]):
+                continue                                          # архивные/мусорные папки (_arcs22_gpt_backup, _retired_*, fx/_rejected)
             if "_dry" in f.stem or not (f.stem.isdigit() or sub == "fx"):
                 continue                                          # sources, dropped lines
             if any(p in PERSONAL for p in parts):
@@ -179,6 +232,8 @@ def main(variant):
             n += 1
     for meta in list((A / "reactions").rglob("index.json")) + list((A / "scenes").rglob("scene.json")):
         rel = meta.relative_to(A)
+        if any(p.startswith("_") for p in rel.parts[:-1]):
+            continue                                          # архивные папки (_retired_* и т.п.)
         if any(p in PERSONAL for p in rel.parts):
             continue
         if any(p.startswith("only_") and p != f"only_{variant}" for p in rel.parts):
@@ -242,6 +297,10 @@ def main(variant):
     (out / "phrases" / "x.dat").write_bytes(tainik.encode(sec))
     print("  секреты в тайнике:", {k: len(v) for k, v in sec["texts"].items()})
     (out / "phrases" / "level3_eleven.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    # 29.11 (аудит A.2): профили voicedsp (проезжие/ночная мистика/стримбот) — без файла voicedsp молчит
+    dsp_f = ROOT / "phrases" / "dsp_profiles.json"
+    if dsp_f.exists():
+        shutil.copy2(dsp_f, out / "phrases" / "dsp_profiles.json")
     for c in CODE:
         (out / c).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / c, out / c)
@@ -253,26 +312,37 @@ def main(variant):
     shutil.copy2(ROOT / "bench" / "stt_bench.wav", out / "bench" / "stt_bench.wav")
     (out / "map").mkdir()
     shutil.copy2(ROOT / "map" / "cities_full.json", out / "map" / "cities_full.json")
+    # 29.11 (аудит A.2): связи актёров — без файла relations() пуст и диалоги knows уходят в knows_none
+    rel_f = ROOT / "map" / "actor_relations.json"
+    if rel_f.exists():
+        shutil.copy2(rel_f, out / "map" / "actor_relations.json")
     shutil.copy2(ROOT / "music" / "CREDITS.md", out / "CREDITS.md")
     # 25.11: music/ в поставку уходит сжатым (opus 56k mono, как audio/, но битрейт под «фон
     # под тангентой» — радио-цепочка cab_bed всё равно режет полосу 300–3000 Гц). wav — в git,
     # ogg — в установщик и канал обновлений (updater MANAGED music/ уже есть).
     (out / "music").mkdir(exist_ok=True)
+    import hashlib
     import subprocess as _sp
     for m_f in sorted((ROOT / "music").glob("*.wav")):
+        if m_f.name.startswith(MUSIC_SKIP_PREFIXES):
+            continue                                          # фонотека/ночной пул/барабаны — не для поставки
         ogg = out / "music" / (m_f.stem + ".ogg")
-        if not ogg.exists():
+        key = hashlib.sha256(m_f.read_bytes()).hexdigest()   # 29.11: тот же wav -> тот же ogg из кэша (как в opus())
+        c = CACHE / "music_56k" / key[:2] / (key + ".ogg")
+        if not c.exists():
+            c.parent.mkdir(parents=True, exist_ok=True)
+            tmp = c.with_name(key + ".tmp.ogg")
             r = _sp.run(["ffmpeg", "-v", "error", "-y", "-i", str(m_f),
-                         "-ac", "1", "-c:a", "libopus", "-b:a", "56k", str(ogg)],
+                         "-ac", "1", "-c:a", "libopus", "-b:a", "56k", str(tmp)],
                         capture_output=True, text=True)
             if r.returncode != 0:
                 raise SystemExit(f"music: не смог сжать {m_f.name}: {r.stderr[:200]}")
+            tmp.replace(c)
+        shutil.copy2(c, ogg)
     # 25.11: реклама — сразу ogg (сжато при подготовке роликов), копируем как есть
     shutil.copytree(ROOT / "ads", out / "ads")
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    cfg["ptt"] = {"device": "", "button": None}
-    cfg["mic"] = {"enabled": True, "device": "", "model": "small"}
-    cfg.pop("variant", None)                 # names are baked into the audio files of this build
+    # 29.11 (аудит A.1): конфиг релиза — из PUBLIC_CFG, а не из личного config.json разработчика.
+    cfg = copy.deepcopy(PUBLIC_CFG)
     cfg["build"] = variant                    # -> reactions/only_<build> (personal lines, e.g. Ласточка for Кирилл)
     chf = ROOT / "tools" / "update_channels.json"
     if chf.exists():                          # auto-update: where this build looks for new versions
@@ -280,8 +350,11 @@ def main(variant):
         cfg["update"] = {"url": f"https://storage.yandexcloud.net/{ch['bucket']}",
                          "channel": ch["channels"].get(variant, "public"), "auto": True}
     (out / "config.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=4), encoding="utf-8")
-    (out / "requirements.txt").write_text("numpy\nscipy\nsoundfile\nsounddevice\nfaster-whisper\npygame-ce\n",
-                                          encoding="utf-8")
+    # 29.11 (аудит A.12): pystray/pillow/pynput/requests — реальные runtime-зависимости рации, без них
+    # zip-сборка по этому requirements не поднимала трей, иконку, тангенту pynput и сетевые опросы.
+    (out / "requirements.txt").write_text(
+        "numpy\nscipy\nsoundfile\nsounddevice\nfaster-whisper\npygame-ce\npystray\npillow\npynput\nrequests\n",
+        encoding="utf-8")
     # installer: a window with «Кардан крутится» playing and a mute button (user 2026-11-04: «это шедевр»)
     shutil.copy2(ROOT / "tools" / "release_installer.py", out / "installer.py")
     from math import gcd

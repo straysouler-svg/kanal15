@@ -32,6 +32,9 @@ _lock = threading.Lock()
 STATE = {"inside": [], "lines": deque(maxlen=50), "history": deque(maxlen=500),
          "phone": 0.0, "seq": 0, "status": ""}
 _TEXT, _NAMES = {}, {}
+# 01.12: именные проезжие (actors.<k>.sub_name, напр. x_ru_terebilo -> «Сергей Теребило») и карта
+# rel -> actor: PLAYER.file(pick[1]) зовёт said() БЕЗ actor, поэтому автора строки берём из phrases json
+_SUB_NAMES, _REL_ACTOR = {}, {}
 _TAGS = re.compile(r"\[[^\]]*\]\s*|\([^)]*\)\s*")
 
 
@@ -41,7 +44,25 @@ def clean(t):
 
 def load_texts(phrases_json, build=""):
     """rel path ("reactions/player/greet/05", "level3/mihalych/03", "scenes/x/02") -> display text."""
-    d = json.loads(Path(phrases_json).read_text(encoding="utf-8"))
+    _SUB_NAMES.clear()
+    _REL_ACTOR.clear()
+    d = json.loads(Path(phrases_json).read_text(encoding="utf-8-sig"))
+    # 01.12: локальный overlay personal_local.json строго аналогично load_phrases() в cb_radio.py —
+    # дописываем строки в конец пулов reactions ДО обхода d["reactions"]; файла нет (сборки
+    # neutral/kirill) или он битый — без изменений
+    try:
+        p = json.loads((Path(phrases_json).parent / "personal_local.json").read_text(encoding="utf-8-sig"))
+        for g, kinds in (p.get("reactions") or {}).items():
+            if not isinstance(kinds, dict):
+                continue
+            dst = d.setdefault("reactions", {}).setdefault(g, {})
+            if not isinstance(dst, dict):
+                continue
+            for k, lines in kinds.items():
+                if isinstance(lines, list):
+                    dst.setdefault(k, []).extend(lines)
+    except (OSError, ValueError):
+        pass
     key = f"v_{build}" if build else None
 
     def txt(ln):
@@ -56,6 +77,8 @@ def load_texts(phrases_json, build=""):
         return ln.get("text", "")
     for k, a in d.get("actors", {}).items():
         _NAMES[k] = a.get("name", k)
+        if a.get("sub_name"):                # 01.12: именной проезжий — подпись в оверлее вместо «Проезжий»
+            _SUB_NAMES[k] = a["sub_name"]
         for i, ph in enumerate(a.get("phrases", []), 1):
             _TEXT[f"level3/{k}/{i:02d}"] = txt(ph)
     for sid, ls in d.get("scenes", {}).items():
@@ -69,6 +92,14 @@ def load_texts(phrases_json, build=""):
                 continue
             for i, ln in enumerate(ls, 1):
                 _TEXT[f"reactions/{g}/{k}/{i:02d}"] = txt(ln)
+                if isinstance(ln, dict) and ln.get("actor"):
+                    _REL_ACTOR[f"reactions/{g}/{k}/{i:02d}"] = ln["actor"]
+            if isinstance(ls, dict):
+                # вложенные пулы (knows: <actor> -> <target>) -> плоские <actor>__<target>
+                for sub, subls in ls.items():
+                    for i, ln in enumerate(subls, 1):
+                        if isinstance(ln, dict) and ln.get("actor"):
+                            _REL_ACTOR[f"reactions/{g}/{k}__{sub}/{i:02d}"] = ln["actor"]
 
 
 def add_texts(m):
@@ -80,10 +111,13 @@ JOURNAL = [None]   # 2026-11-07: folder for the subtitle journal (subs/<date>.js
 
 
 def _log(msg):
-    """Строка в cb_radio.log (тот же механизм, что пишет «[эфир] …»); вне рации — тихий no-op."""
+    """Строка в cb_radio.log (тот же механизм, что пишет «[эфир] …»); вне рации — тихий no-op.
+    29.11 (аудит B.4): НЕ import cb_radio — в frozen/__main__ это второй инстанс с мёртвым _log_buf."""
     try:
-        import cb_radio
-        cb_radio.log(msg)
+        import sys
+        m = sys.modules.get("cb_radio") or sys.modules.get("__main__")
+        if m is not None:
+            m.log(msg)
     except Exception:
         pass
 
@@ -124,10 +158,11 @@ def said(rel, actor, dur=None):
             STATE["phone"] = time.time()
         _push("Бухгалтерия", text, "phone", "buh", dur)
         return
-    if text and (actor or "").startswith("x_"):   # passing foreigner: «Проезжий», the text is the translation
-        _push("Проезжий", text, "foreign", "foreign", dur)
+    eff_actor = actor or _REL_ACTOR.get(rel)   # 01.12: PLAYER.file(pick[1]) зовёт без actor — берём из phrases
+    if text and (eff_actor or "").startswith("x_"):   # passing foreigner: «Проезжий»/sub_name, text = translation
+        _push(_SUB_NAMES.get(eff_actor) or "Проезжий", text, "foreign", "foreign", dur)
     elif text:
-        _push(_NAMES.get(actor, actor or "Эфир").split(" (")[0], text, "radio", actor, dur)
+        _push(_NAMES.get(eff_actor, eff_actor or "Эфир").split(" (")[0], text, "radio", eff_actor, dur)
 
 
 def foreign(lang_name):
@@ -345,9 +380,11 @@ function renderCinema(lines,cur){
 let last=-1, lasttxt="", talker=null;
 function esc(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
 /* 26.11: длинные реплики живут дольше — базовые 45 с + 35 мс за символ сверх ~90.
-   28.11: реклама живёт ровно длительность ролика (kind 'ad', поле d) */
+   28.11: реклама живёт ровно длительность ролика (kind 'ad', поле d).
+   01.12: с длительностью аудио (поле d) строка живёт столько + 4 с; без неё — 8–20 с по длине текста */
 function dwell(l){if(l.kind==='ad'&&l.d)return Math.max(20,l.d);
- return 45+Math.max(0,(l.text||"").length-90)*0.035}
+ if(l.d>0)return Math.max(8,l.d+4);
+ return Math.max(8,Math.min(20,6+(l.text||"").length*0.06))}
 async function tick(){
  try{
   const s=await (await fetch('/state',{cache:'no-store'})).json();
@@ -415,8 +452,10 @@ html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transpa
 <script>
 let last=-1, lasttxt="", talker=null;
 function esc(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
-/* 26.11: длинные реплики живут дольше — базовые 45 с + 35 мс за символ сверх ~90 */
-function dwell(l){return 45+Math.max(0,(l.text||"").length-90)*0.035}
+/* 01.12: как в горизонтальной странице — с длительностью аудио (поле d) строка живёт столько + 4 с,
+   без неё — 8–20 с по длине текста */
+function dwell(l){if(l.d>0)return Math.max(8,l.d+4);
+ return Math.max(8,Math.min(20,6+(l.text||"").length*0.06))}
 async function tick(){
  try{
   const s=await (await fetch('/state',{cache:'no-store'})).json();
@@ -463,7 +502,7 @@ h1{font-size:26px;color:var(--gold);letter-spacing:1px;margin:14px 0 4px}
 <div class="sub">всё, что прозвучало в эфире, твои передачи и служебные события сессии</div>
 <div id="log"><div class="empty">журнал пуст — пока тишина на 15-м канале</div></div></div>
 <script>
-let lastN=-1;
+let lastId=-1;
 function esc(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
 function tm(t){const d=new Date(t*1000);const p=n=>String(n).padStart(2,'0');
  return p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds())}
@@ -471,8 +510,10 @@ async function tick(){
  try{
   const s=await (await fetch('/journal_state',{cache:'no-store'})).json();
   const h=s.history;
-  if(h.length!==lastN){          /* перерисовка только при изменении числа строк; скролл вниз — всегда */
-   lastN=h.length;
+  const lastH=h.length?h[h.length-1].id:-1;
+  if(lastH!==lastId){          /* 29.11 (аудит B.11): id ПОСЛЕДНЕЙ строки, не длина — history ограничен
+                                  deque(500), и по h.length!==lastN журнал замирал после 500 записей */
+   lastId=lastH;
    const el=document.getElementById('log');
    el.innerHTML=h.length?h.map(l=>'<div class="row '+l.kind+(l.pending?' pending':'')+'"><span class="tm">'+tm(l.t)+
     '</span><span class="who">'+esc(l.who)+':</span><span>'+esc(l.text)+'</span></div>').join('')
@@ -608,6 +649,10 @@ def _render_page(query):
 
 
 class _H(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.request.settimeout(5.0)     # 29.11 (аудит B.11): полуоткрытый сокет клиента не висит вечно
+
     def do_GET(self):
         from urllib.parse import parse_qs, urlsplit
         u = urlsplit(self.path)
@@ -623,15 +668,22 @@ class _H(BaseHTTPRequestHandler):
             body, ctype = PAGE_SETUP.encode("utf-8"), "text/html; charset=utf-8"
         else:
             body, ctype = _render_page(parse_qs(u.query)), "text/html; charset=utf-8"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass                     # 29.11 (аудит B.11): OBS перезагрузил сцену посреди ответа — не шумим
 
     def log_message(self, *a):
         pass
+
+
+class _Srv(ThreadingHTTPServer):
+    daemon_threads = True            # 29.11 (аудит B.11): потоки клиентов не держат процесс при выходе
 
 
 _SRV = [None]
@@ -658,7 +710,7 @@ def start(port, phrases_json, build="", log=print, journal=None):
         return _SRV[0]
     try:
         load_texts(phrases_json, build)
-        srv = ThreadingHTTPServer(("127.0.0.1", int(port)), _H)
+        srv = _Srv(("127.0.0.1", int(port)), _H)
     except Exception as e:
         log(f"оверлей для стрима не запустился: {e!r}")
         return None

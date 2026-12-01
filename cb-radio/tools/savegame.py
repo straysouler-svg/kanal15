@@ -9,6 +9,23 @@ from pathlib import Path
 
 KEY = bytes([0x2a, 0x5f, 0xcb, 0x17, 0x91, 0xd2, 0x2f, 0xb6, 0x02, 0x45, 0xb3, 0xd8, 0x36, 0x9e, 0xd0, 0xb2,
              0xc2, 0x73, 0x71, 0x56, 0x3f, 0xbf, 0x1f, 0x3c, 0x9e, 0xdf, 0x6b, 0x11, 0x82, 0x5a, 0x5d, 0x0a])
+def _documents_dir():
+    """Папка «Документы» пользователя: ключ реестра User Shell Folders\\Personal (29.11, аудит B.16 —
+    Documents может быть перенаправлен, в т.ч. в OneDrive; значение с %переменными% — expandvars).
+    Fallback — стандартный путь ~ /Documents."""
+    import os
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            v = os.path.expandvars(winreg.QueryValueEx(k, "Personal")[0])
+            if v:
+                return Path(v)
+    except (ImportError, OSError):
+        pass
+    return Path(os.path.expanduser("~")) / "Documents"
+
+
 def _find_saves():
     """The save folder of the most recently played ETS2 profile on this PC (Steam Cloud or local Documents)."""
     import os
@@ -27,7 +44,7 @@ def _find_saves():
         pass
     for steam in dict.fromkeys(str(Path(s)).lower() for s in steams):
         roots += Path(steam, "userdata").glob("*/227300/remote/profiles/*/save")
-    docs = Path(os.path.expanduser("~")) / "Documents" / "Euro Truck Simulator 2"
+    docs = _documents_dir() / "Euro Truck Simulator 2"
     onedrive = Path(os.environ.get("OneDrive", "")) / "Документы" / "Euro Truck Simulator 2"
     for base in (docs, onedrive):
         roots += base.glob("profiles/*/save")
@@ -42,6 +59,15 @@ SAVES = _find_saves()
 CHARS = "0123456789abcdefghijklmnopqrstuvwxyz_"
 
 
+def saves_dir():
+    """Папка сейвов с ленивым пересканированием (29.11, аудит B.16): SAVES вычисляется один раз
+    при импорте — если ETS2 тогда не нашлась, пробуем снова при каждом обращении, пока не найдём."""
+    global SAVES
+    if not SAVES.exists():
+        SAVES = _find_saves()
+    return SAVES
+
+
 def aes_cbc_decrypt(key, iv, data):
     """AES via Windows CNG (bcrypt.dll) - no extra Python packages needed."""
     import ctypes
@@ -50,21 +76,25 @@ def aes_cbc_decrypt(key, iv, data):
     alg, hkey = ctypes.c_void_p(), ctypes.c_void_p()
     if bc.BCryptOpenAlgorithmProvider(ctypes.byref(alg), "AES", None, 0):
         raise OSError("BCryptOpenAlgorithmProvider")
-    mode = "ChainingModeCBC"
-    bc.BCryptSetProperty(alg, "ChainingMode", ctypes.create_unicode_buffer(mode), (len(mode) + 1) * 2, 0)
-    kb = ctypes.create_string_buffer(key, len(key))
-    if bc.BCryptGenerateSymmetricKey(alg, ctypes.byref(hkey), None, 0, kb, len(key), 0):
-        raise OSError("BCryptGenerateSymmetricKey")
-    ivb = ctypes.create_string_buffer(iv, len(iv))
-    inb = ctypes.create_string_buffer(data, len(data))
-    out = ctypes.create_string_buffer(len(data))
-    n = wintypes.ULONG()
-    st = bc.BCryptDecrypt(hkey, inb, len(data), None, ivb, len(iv), out, len(data), ctypes.byref(n), 0)
-    bc.BCryptDestroyKey(hkey)
-    bc.BCryptCloseAlgorithmProvider(alg, 0)
-    if st:
-        raise OSError(f"BCryptDecrypt {st:#x}")
-    return out.raw[:n.value]
+    try:                                   # 29.11 (аудит B.16): хендл alg закрываем и при ошибке ниже
+        mode = "ChainingModeCBC"
+        bc.BCryptSetProperty(alg, "ChainingMode", ctypes.create_unicode_buffer(mode), (len(mode) + 1) * 2, 0)
+        kb = ctypes.create_string_buffer(key, len(key))
+        if bc.BCryptGenerateSymmetricKey(alg, ctypes.byref(hkey), None, 0, kb, len(key), 0):
+            raise OSError("BCryptGenerateSymmetricKey")
+        try:                               # и ключ hkey — тоже (try/finally)
+            ivb = ctypes.create_string_buffer(iv, len(iv))
+            inb = ctypes.create_string_buffer(data, len(data))
+            out = ctypes.create_string_buffer(len(data))
+            n = wintypes.ULONG()
+            st = bc.BCryptDecrypt(hkey, inb, len(data), None, ivb, len(iv), out, len(data), ctypes.byref(n), 0)
+        finally:
+            bc.BCryptDestroyKey(hkey)
+        if st:
+            raise OSError(f"BCryptDecrypt {st:#x}")
+        return out.raw[:n.value]
+    finally:
+        bc.BCryptCloseAlgorithmProvider(alg, 0)
 
 
 def decrypt(raw):
@@ -184,7 +214,7 @@ def value(r, vt, ords, ver):
 
 
 def newest_save():
-    return max(SAVES.glob("*/game.sii"), key=lambda p: p.stat().st_mtime)
+    return max(saves_dir().glob("*/game.sii"), key=lambda p: p.stat().st_mtime)
 
 
 def load(path=None):

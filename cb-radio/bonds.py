@@ -300,7 +300,9 @@ class Bonds:
     def set_world(self, game_minute=None, night=False, rain=False):
         if game_minute is not None:
             day = int(game_minute // 1440)
-            if self.day is not None and day != self.day:
+            # 29.11 (аудит B.17): деградация дружбы — только за НОВЫЕ сутки (day > self.day).
+            # При откате сейва / смене профиля ETS2 (day < self.day) никого не наказываем.
+            if self.day is not None and day > self.day:
                 old = self.day
                 for r in self.st.values():
                     if r.get("p", 0) > 0 and r.get("day") != old:

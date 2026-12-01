@@ -23,6 +23,7 @@ subs 4×1=4, superchat 12×1=12 — итого ~328 ед./час из 10 000/с�
 import json
 import os
 import random
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -30,9 +31,21 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import json_store  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
-TOKEN_F = HERE.parent / "promo" / "youtube" / "token.json"
-STATE_F = HERE / "viewers_state.json"
+# 29.11: frozen-билд build/app_personal — токен на три уровня выше app/streampeek.py
+TOKEN_F = next(
+    (p / "promo" / "youtube" / "token.json" for p in (HERE.parent, HERE.parent.parent, HERE.parent.parent.parent)
+     if (p / "promo" / "youtube" / "token.json").exists()),
+    HERE.parent / "promo" / "youtube" / "token.json",
+)
+# 29.11 (аудит A.3): состояние — в КОРНЕ установки (рядом с state.json/bonds.json), а не в app/:
+# app/ целиком перезаписывается обновлением, viewers_state.json там терялся
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else HERE
+STATE_F = ROOT / "viewers_state.json"
+_OLD_STATE_F = HERE / "viewers_state.json"
 YT_API = "https://www.googleapis.com/youtube/v3"
 SCOPES = ["https://www.googleapis.com/auth/youtube.readonly"]
 
@@ -65,6 +78,21 @@ MOCK = os.environ.get("K15_YT_MOCK")   # тесты: json-ответ videos.list
 _disabled = None            # причина тихого отключения (токена/либ нет) — log один раз
 
 
+def _migrate_state_once():
+    """29.11 (аудит A.3): viewers_state.json переехал из app/ в корень установки. Старый файл
+    переносим ОДИН раз, только если нового ещё нет (в исходниках пути совпадают — no-op)."""
+    if _OLD_STATE_F == STATE_F or STATE_F.exists() or not _OLD_STATE_F.exists():
+        return
+    try:
+        STATE_F.write_bytes(_OLD_STATE_F.read_bytes())
+        _OLD_STATE_F.unlink()
+    except OSError:
+        pass
+
+
+_migrate_state_once()
+
+
 def log_default(msg):
     try:
         print(msg, flush=True)
@@ -74,7 +102,7 @@ def log_default(msg):
 
 def load_state():
     """viewers_state.json v=2 — терпимая загрузка и миграция (правило 8): нет файла/полей v=1 —
-    дефолты, не падение."""
+    дефолты, не падение. 29.11 (аудит A.5): чтение через json_store (.bak, utf-8-sig)."""
     d = {"v": 2, "viewers": None, "record": 0, "record_ann": 0, "last_zero": 0.0,
          "last_record": 0.0, "bet_done": False, "bet_roll": None, "seed": None,
          # волна 2: чат
@@ -87,18 +115,16 @@ def load_state():
          # питч донатов
          "donation_last": 0.0, "pitch_last": 0.0, "pitch_after_done": False,
          "after_roll": None, "pitch_economy_next": 0.0, "pitch_norm_next": 0.0}
-    try:
-        st = json.loads(STATE_F.read_text(encoding="utf-8"))
-        if isinstance(st, dict):
-            d.update({k: st[k] for k in d if k in st})
-    except (OSError, ValueError):
-        pass
+    st = json_store.load_json(STATE_F, log=log_default)
+    if isinstance(st, dict):
+        d.update({k: st[k] for k in d if k in st})
     return d
 
 
 def save_state(st):
+    # 29.11 (аудит A.5): атомарная запись через json_store (tmp+fsync+replace, старая копия — .bak)
     try:
-        STATE_F.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        json_store.save_json(STATE_F, st, log=log_default)
     except OSError:
         pass
 
@@ -329,8 +355,9 @@ def _api_get(endpoint, params, log, fetch=None, raise_http=False):
 def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
     """Чат стрима (раз в CHAT_POLL_EVERY_S, только в режиме стримера).
     -> категория buh/chat (first/active/quiet) или None. liveChatId кэшируется на сессию,
-    но HTTP 404 от liveChatMessages (протухший id чата) сбрасывает кэш — следующий тик
-    переполучит id заново (стрим #18, 27.11: шесть 404 подряд, чат был жив)."""
+    но HTTP 404 от liveChat/messages (протухший id чата) сбрасывает кэш — следующий тик
+    переполучит id заново (стрим #18, 27.11: шесть 404 подряд, чат был жив).
+    30.11 (стрим #20): эндпоинт — liveChat/messages (слитный liveChatMessages давал HTML 404)."""
     global STATE_F
     if state_f is not None:
         STATE_F = state_f
@@ -361,8 +388,8 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
             return None
         log("чат: liveChatId получен (кэш на сессию)")
     try:
-        data = _api_get("liveChatMessages", {"part": "snippet", "maxResults": 200,
-                                             "liveChatId": st["chat_id"]}, log, fetch, raise_http=True)
+        data = _api_get("liveChat/messages", {"part": "snippet", "maxResults": 200,
+                                              "liveChatId": st["chat_id"]}, log, fetch, raise_http=True)
     except urllib.error.HTTPError as e:
         raw = ""
         try:
@@ -373,7 +400,7 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
             reason = (json.loads(raw).get("error", {}).get("errors") or [{}])[0].get("reason")
         except Exception:
             reason = None
-        log(f"чат: liveChatMessages HTTP {e.code} ({reason or 'reason не разобран'}) "
+        log(f"чат: liveChat/messages HTTP {e.code} ({reason or 'reason не разобран'}) "
             f"тело[:300]={raw[:300]!r} — кэш liveChatId сброшен, следующий тик переполучит id")
         st["chat_id"] = None
         save_state(st)
@@ -451,11 +478,17 @@ def superchat_tick(now=None, log=log_default, state_f=None, fetch=None):
         if fetch is not None:
             return fetch(endpoint, params)
         try:
-            return _api_get(endpoint, params, log)
+            # 29.11 (аудит B.6): raise_http=True — иначе HTTPError глотался в _api_get и ветка
+            # отключения по 403 ниже была мертва (запросы повторялись каждые 5 мин весь стрим)
+            return _api_get(endpoint, params, log, raise_http=True)
         except urllib.error.HTTPError as e:
             if e.code == 403:
                 return {"__403__": True}
-            raise
+            # 29.11 (аудит): прочие HTTP (500/503...) — обычный сбой сети: логируем через _fail_log
+            # (как в _fetch) и возвращаем None — итерация молча продолжается, а raise посреди
+            # _net_worker обрывал весь остаток итерации (события сети на этом тике терялись)
+            _fail_log(log, f"superchat: HTTP {e.code} ({e.reason!r}) — метрика пропущена в этом тике")
+            return None
     data = _fetch_403("superChatEvents", {"part": "snippet", "maxResults": 5}, )
     if data is None:
         return None

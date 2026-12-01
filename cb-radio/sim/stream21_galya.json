@@ -1,0 +1,12 @@
+{
+ "_comment": "01.12 (стрим #21): две тангенты-фикса. 1) заметка #1 (20:54:45): «А тебе чё, Галя суп не завернула?» — в тексте адресат «Галя» (NAMES sova), но Совы нет в зоне, а «Галя» — жена Михалыча: фикс cb_radio переназначает who sova -> mihalych, отвечает ОН своим пулом intent/food (who шага — ожидаемый ответчик после фикса; до фикса: player/dunno про Сову от случайного водителя зоны — ловится expect_rel/forbid_rel). 2) заметка #5 (21:28:16): «Самарканд, как у дочерей дела?» — стем «дочер» (род. падеж) ловит family от rustam, не dunno/absent.",
+ "steps": [
+  {"id": "galya_means_mihalych", "summon": "mihalych", "who": "mihalych", "q": true,
+   "text": "А тебе чё, Галя суп не завернула?",
+   "expect_rel": "reactions/intent/food",
+   "forbid_rel": "reactions/player/absent"},
+  {"id": "docher_family", "summon": "rustam", "who": "rustam", "q": true,
+   "text": "Самарканд, как у дочерей дела?",
+   "expect_rel": "reactions/intent/family"}
+ ]
+}

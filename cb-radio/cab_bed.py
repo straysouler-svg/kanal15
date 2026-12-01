@@ -23,6 +23,7 @@ wet-треки пилотных актёров пересобраны БЕЗ mus
 import sys
 import threading
 import time
+from collections import OrderedDict, deque
 from pathlib import Path
 
 import numpy as np
@@ -31,9 +32,11 @@ SR = 48000
 GATE_RAMP_S = 0.08          # рампы открытия/закрытия «тангенты беда»
 BED_LEVEL = 0.159 / 0.95    # бед относительно голоса 0.95 — выверено пользователем, НЕ менять
 BLOCK = SR // 20            # 50 мс блоки, как везде в рации
+CABS_MAX = 8                # 29.11 (аудит B.8): LRU магнитол — обработанный трек ~35-70 МБ каждый
 # 26.11 (стрим #16, 21:36 и 21:42 — «Петровне патефон громко»): персональный гейн владельца
 # магнитолы поверх BED_LEVEL. Только тем, кого Шеф назвал по имени; остальные — 1.0.
-OWNER_GAIN = {"petrovna": 0.6}
+# 30.11 (стрим #20, заметка #13): музыка проезжих «foreign» — −5.2 дБ (0.55): в глубине кабины, не в ухе.
+OWNER_GAIN = {"petrovna": 0.6, "foreign": 0.55}
 # 26.11 (стрим #16, 21:38 — «Петровна, убавь музыку», идея Дмитрия): персональный duck —
 # магнитола адресата стихает до DUCK_GAIN. Простая обратимая механика: duck на N минут
 # (по умолчанию) или до «вруби обратно» (unduck). Уровень duck ВЫВЕРЕН на глаз от BED_LEVEL,
@@ -49,17 +52,29 @@ for _cand in (_HERE / "tools", _HERE, _HERE.parent / "tools"):
 
 _lock = threading.RLock()
 _state = {"disabled": False, "owner": None, "stream": None,
-          "cabs": {},                       # owner_key -> {"buf": обработанный зацикленный трек, "pos": курсор}
+          "cabs": OrderedDict(),            # owner_key -> {"buf": обработанный зацикленный трек, "pos": курсор} — LRU (CABS_MAX)
           "gate_until": 0.0,               # монотоник: до какого момента «тангента беда» нажата
           "duck_until": {},                # 26.11: owner_key -> монотоник, до какого момента duck
-          "events": [], "_player": None, "_actors": {}}
+          "reopen_after": 0.0,             # 29.11 (аудит A.8): следующая попытка переоткрыть поток не раньше (monotonic)
+          "events": deque(maxlen=200), "_player": None, "_actors": {}}   # 29.11 (аудит B.8): журнал ограничен
 _AMBIENT = None
 
 
+def _radio_mod():
+    """Модуль ЗАПУЩЕННОЙ рации (как в ads.py, аудит B.4): в CB-Radio.exe и при `python cb_radio.py`
+    основной модуль — __main__; `import cb_radio` создавал бы ВТОРОЙ инстанс с пустым TRAY_STATE —
+    «Тишина в эфире» (mute) не глушила бы музыку кабин, а log уходил бы в мёртвый _log_buf."""
+    return sys.modules.get("cb_radio") or sys.modules.get("__main__")
+
+
 def log(msg):
+    m = _radio_mod()
+    fn = getattr(m, "log", None) if m is not None else None
+    if fn is None:
+        print(f"cab_bed: {msg}")
+        return
     try:
-        import cb_radio
-        cb_radio.log(f"cab_bed: {msg}")
+        fn(f"cab_bed: {msg}")
     except Exception:
         print(f"cab_bed: {msg}")
 
@@ -86,13 +101,15 @@ def cabs():
 
 
 def _music_raw(style, seed):
-    """Сырой трек стиля на владельца (зерно от owner+style) — выбор один раз, не на реплику."""
+    """Сырой трек стиля на владельца (зерно от owner+style) — выбор один раз, не на реплику.
+    29.11 (аудит B.8): cache=False — сырой трек нужен один раз (обработанная копия живёт в нашем
+    LRU-кэше магнитол), в cab_extras._REC десятки МБ не копим."""
     import cab_extras
     files = cab_extras._recordings(style)
     if not files:
         return None
     f = files[int(np.random.default_rng(seed).integers(0, len(files)))]
-    return cab_extras._load(f)
+    return cab_extras._load(f, cache=False)
 
 
 def _ambient_raw():
@@ -142,13 +159,21 @@ def radio_chain(x):
 class _Bed:
     """Постоянный поток беда: текущий курсор зацикленного трека + гейт «тангенты» с рампами."""
 
-    def __init__(self):
+    def __init__(self, device=None):
         import sounddevice as sd
         self.gain = 0.0                 # 0..1, рампы GATE_RAMP_S к target
         self.target = 0.0
         self.muted = False
-        self.stream = sd.OutputStream(channels=1, samplerate=SR, blocksize=BLOCK,
-                                      dtype="float32", callback=self._cb)
+        try:
+            self.stream = sd.OutputStream(channels=1, samplerate=SR, blocksize=BLOCK,
+                                          dtype="float32", callback=self._cb, device=device)
+        except Exception:
+            if device is None:
+                raise
+            # 29.11 (аудит A.8): явное устройство отвалилось (USB-гарнитура и т.п.) — один fallback на дефолтное
+            log(f"устройство {device!r} не открылось — fallback на устройство по умолчанию")
+            self.stream = sd.OutputStream(channels=1, samplerate=SR, blocksize=BLOCK,
+                                          dtype="float32", callback=self._cb, device=None)
         self.stream.start()
 
     def _cb(self, outdata, frames, t, status):
@@ -206,52 +231,119 @@ def _spec(actor):
 
 
 def _cab_for(owner_key, kind, style):
-    """per-actor магнитола: обработанный зацикленный трек + сохранённый курсор.
+    """per-actor магнитола: обработанный зацикленный трек + сохранённый курсор (LRU на CABS_MAX).
     Проезжие (foreign): 50/50 — музыкальная кабина из road_all или дорожный эмбиент
     (решение монеткой при создании; тонкая радио-программа — отдельной задачей)."""
     with _lock:
-        cabs = _state["cabs"]
-        if owner_key not in cabs:
-            if owner_key == "foreign":
-                import random as _r
-                if _r.Random(abs(hash(("coin", owner_key, time.monotonic_ns())))).random() < 0.5:
-                    kind, style = "music", "road_all"
-                else:
-                    kind, style = "ambient", None
-            raw = _music_raw(style, abs(hash((owner_key, style))) % 2**32) if kind == "music" \
-                else _ambient_raw()
-            if raw is None:
-                raw = _ambient_raw()
-            cabs[owner_key] = {"buf": radio_chain(raw), "pos": 0}
-            _event(f"cab:{owner_key}:{kind}")
-        return cabs[owner_key]
+        cab = _state["cabs"].get(owner_key)
+        if cab is not None:
+            _state["cabs"].move_to_end(owner_key)      # LRU: эта магнитола снова в эфире
+            return cab
+    # 29.11 (аудит B.8): чтение трека с диска + ресемпл + radio_chain — ВНЕ _lock: этот лок каждые
+    # 50 мс берёт аудиоколбек _Bed._cb, держать его на DSP — фриз звука и риск дедлока PortAudio.
+    # Гонка двух создателей одной магнитолы безвредна: под локом запишется последний.
+    if owner_key == "foreign":
+        import random as _r
+        if _r.Random(abs(hash(("coin", owner_key, time.monotonic_ns())))).random() < 0.5:
+            kind, style = "music", "road_all"
+        else:
+            kind, style = "ambient", None
+    raw = _music_raw(style, abs(hash((owner_key, style))) % 2**32) if kind == "music" \
+        else _ambient_raw()
+    if raw is None:
+        raw = _ambient_raw()
+    cab = {"buf": radio_chain(raw), "pos": 0}
+    with _lock:
+        _state["cabs"][owner_key] = cab
+        _state["cabs"].move_to_end(owner_key)
+        while len(_state["cabs"]) > CABS_MAX:          # LRU: вытесняем самую давно не звучавшую
+            old, _ = _state["cabs"].popitem(last=False)
+            _event(f"cab:evict:{old}")
+        _event(f"cab:{owner_key}:{kind}")
+    return cab
 
 
-def line(actor, dur=0.0):
-    """Реплика актёра пошла в эфир (Player.file после sd.play): открываем «тангенту беда»
-    на длительность реплики. Курсор трека не трогаем — он непрерывен."""
+def _bed_device():
+    """Устройство вывода из конфига рации (player.cfg), None — устройство по умолчанию."""
+    player = _state["_player"]
+    return (getattr(player, "cfg", None) or {}).get("device") if player is not None else None
+
+
+def prepare(actor):
+    """01.12 (стрим #21, заметка #3): ПРОГРЕВ магнитолы ДО sd.play() (вызывает Player.file).
+    Чтение трека с диска + radio_chain (~1–2 с) раньше выполнялись внутри line() уже ПОСЛЕ
+    старта реплики — закрытие гейта съезжало на +1–2 с за конец голоса, музыка играла дольше
+    тангенты. Только греет: НЕ меняет owner, НЕ трогает gate_until, НЕ пишет switch:/tx:."""
     with _lock:
         if _state["disabled"]:
             return
     owner_key = actor or "foreign"
     kind, style = _spec(actor)
-    _cab_for(owner_key, kind, style)            # магнитола создана при первой передаче
+    _cab_for(owner_key, kind, style)            # тёплая магнитола: в line() это станет мгновенно
+    with _lock:
+        missing = _state["stream"] is None
+    if missing:
+        # 29.11 (аудит, deadlock PortAudio): конструирование/старт sd.OutputStream — СТРОГО ВНЕ _lock
+        # (аудиоколбек _Bed._cb сам берёт _lock каждые 50 мс; AB-BA с внутренней блокировкой PortAudio)
+        try:
+            new_bed = _Bed(device=_bed_device())   # 29.11 (аудит A.8): device из конфига рации
+        except Exception as e:
+            with _lock:
+                _state["disabled"] = True
+            log(f"выключен ({e!r}) — дальше без движкового фона")
+            return
+        installed = False
+        with _lock:
+            if _state["stream"] is None:           # line()/watchdog не успели создать свой — ставим
+                _state["stream"] = new_bed
+                installed = True
+        if installed:
+            _event("stream:on")
+        else:                                      # чужой поток уже жив — наш лишний закрываем
+            try:
+                new_bed.stream.close()
+            except Exception:
+                pass
+
+
+def line(actor, dur=0.0, started_at=None):
+    """Реплика актёра пошла в эфир (Player.file после sd.play): открываем «тангенту беда»
+    на длительность реплики. Курсор трека не трогаем — он непрерывен.
+    started_at (01.12, стрим #21): монотоник момента sd.play() — гейт считаем от старта реплики,
+    а не от момента вызова line(): после prepare() она может прозвучать с опозданием без сдвига гейта."""
+    with _lock:
+        if _state["disabled"]:
+            return
+    owner_key = actor or "foreign"
+    kind, style = _spec(actor)
+    _cab_for(owner_key, kind, style)            # магнитола создана при первой передаче (после prepare — тёплая)
     with _lock:
         same = _state["owner"] == owner_key
         _state["owner"] = owner_key
+        base_t = time.monotonic() if started_at is None else float(started_at)
         # 25.11 (указание Шефа «в жесткую, точно в 0 0»): гейт закрывается РОВНО с концом
         # звука реплики — без хвоста +0.10 и без минимума max(dur, 0.3); обрыв — через cut()
-        _state["gate_until"] = time.monotonic() + dur
+        # 01.12 (стрим #21, заметка #3): опора — старт sd.play (base_t); закрытие на GATE_RAMP_S
+        # раньше конца голоса, чтобы рампа 0.08 с опустила гейт в 0 ровно в конце речи (0 0)
+        close_dur = max(0.0, dur - GATE_RAMP_S) if dur > GATE_RAMP_S else dur
+        _state["gate_until"] = base_t + close_dur
         _event(f"tx:{owner_key}" if same else f"switch:{owner_key}")
         log(f"{'tx' if same else 'switch'} {owner_key} {dur:.1f} с")   # вживую видно, кто держит гейт
-        if _state["stream"] is None:
-            try:
-                _state["stream"] = _Bed()
-                _event("stream:on")
-            except Exception as e:
+        missing = _state["stream"] is None
+    if missing:
+        # 29.11 (аудит, deadlock PortAudio): конструирование/старт sd.OutputStream — СТРОГО ВНЕ _lock:
+        # аудиоколбек _Bed._cb сам захватывает _lock каждые 50 мс, держать его вокруг внутренних
+        # блокировок PortAudio = классический AB-BA deadlock. Под _lock — только смена ссылок.
+        try:
+            new_bed = _Bed(device=_bed_device())   # 29.11 (аудит A.8): device из конфига рации
+        except Exception as e:
+            with _lock:
                 _state["disabled"] = True
-                log(f"выключен ({e!r}) — дальше без движкового фона")
-                return
+            log(f"выключен ({e!r}) — дальше без движкового фона")
+            return
+        with _lock:
+            _state["stream"] = new_bed
+        _event("stream:on")
 
 
 def cut():
@@ -283,7 +375,7 @@ def unduck(owner_key):
 
 
 def _watchdog():
-    """Гейт по длительности реплик + mute из трея. Демон, живёт с процессом."""
+    """Гейт по длительности реплик + mute из трея + живость потока. Демон, живёт с процессом."""
     while True:
         time.sleep(0.03)
         with _lock:
@@ -293,10 +385,41 @@ def _watchdog():
             bed = st["stream"]
             bed.target = 1.0 if time.monotonic() < st["gate_until"] else 0.0
             try:
-                import cb_radio
-                bed.muted = bool(cb_radio.TRAY_STATE.get("muted"))
+                m = _radio_mod()             # 29.11 (аудит B.4): НЕ import cb_radio — второй инстанс (пустой TRAY_STATE)
+                if m is not None:
+                    bed.muted = bool(getattr(m, "TRAY_STATE", {}).get("muted"))
             except Exception:
                 pass
+            # 29.11 (аудит A.8): поток мог умереть (устройство отключили) — переоткрываем, не чаще раза в 5 с
+            reopen = (not bed.stream.active) and time.monotonic() >= st["reopen_after"]
+        if reopen:
+            # 29.11 (аудит, deadlock PortAudio): close/конструирование sd.OutputStream — СТРОГО ВНЕ _lock
+            # (аудиоколбек _Bed._cb берёт _lock; AB-BA с внутренней блокировкой PortAudio). Под _lock —
+            # только смена ссылки st["stream"].
+            try:
+                try:
+                    bed.stream.close()
+                except Exception:
+                    pass
+                new_bed = _Bed(device=_bed_device())
+                with _lock:
+                    if _state["stream"] is bed:      # line() мог уже подменить поток — чужой не трогаем
+                        _state["stream"] = new_bed
+                        installed = True
+                    else:
+                        installed = False
+                if installed:
+                    _event("stream:reopen")
+                    log("поток беда неактивен — переоткрыт")
+                else:
+                    try:
+                        new_bed.stream.close()
+                    except Exception:
+                        pass
+            except Exception as e:
+                with _lock:
+                    _state["reopen_after"] = time.monotonic() + 5.0
+                log(f"переоткрытие потока беда не удалось ({e!r}) — повтор через 5 с")
 
 
 _wd_started = False

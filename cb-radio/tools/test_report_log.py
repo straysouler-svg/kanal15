@@ -6,7 +6,7 @@
 СТАРЫЕ записи; P0-3 брал первые 4000 newest-first и переворачивал; P1-9 перевёл журнал на
 append-only — свежие стали последними.
 
-Запуск: G:\\Claude\\gruzovichki\\build\\venv\\Scripts\\python.exe -X utf8 cb-radio/tools/test_report_log.py
+Запуск из корня воркспейса: build\\venv\\Scripts\\python.exe -X utf8 cb-radio/tools/test_report_log.py
 """
 import sys
 from pathlib import Path

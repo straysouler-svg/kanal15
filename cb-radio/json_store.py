@@ -50,11 +50,12 @@ def save_json(path, obj, *, log=_default_log, indent=None):
 
 def load_json(path, *, log=_default_log):
     """Прочитать JSON из path. При повреждении основного файла восстановить из .bak.
-    -> объект или None (нет валидных данных ни в основном, ни в backup)."""
+    -> объект или None (нет валидных данных ни в основном, ни в backup).
+    Чтение — utf-8-sig: файл с BOM (например, правленый Блокнотом config.json) не считается битым."""
     path = Path(path)
     bak = path.with_name(path.name + ".bak")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         # 25.11 (STATE-1, ревизия v1.41): основного файла нет (удалён/переименован) — backup
         # читался ТОЛЬКО при повреждении, при отсутствии — тихое обнуление. Если backup есть —
@@ -65,7 +66,7 @@ def load_json(path, *, log=_default_log):
     except (OSError, ValueError) as e:
         log(f"json_store: {path.name} повреждён ({e!r}) — пробую {bak.name}")
     try:
-        obj = json.loads(bak.read_text(encoding="utf-8"))
+        obj = json.loads(bak.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         log(f"json_store: {path.name} повреждён и backup отсутствует — состояние начнётся с нуля")
         return None

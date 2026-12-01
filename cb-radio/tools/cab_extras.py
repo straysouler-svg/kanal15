@@ -119,7 +119,7 @@ POOLS = {
     "pop": ["pop_lyria_lastochka", "guitar_romance", "guitar_leyenda", "folk_vyaltseva", "personal_lastochka_",],   # Ласточка
     "dance": ["dance_lyria_lisa", "strum_", "guitar_leyenda", "rock_rust_rebellion", "personal_lisa_",],
     "vitek": ["svadba_lyria_vitek", "rock_light_", "rock_rockenergy"],  # Лиса
-    "rock_light": ["rock_light_", "rock_modernrockboy", "rock_take_the_lead", "rock_rockenergy", "personal_vitek_", "personal_student_",],  # Стас, Витёк, Студент
+    "rock_light": ["rock_light_", "rock_modernrockboy", "rock_take_the_lead", "rock_rockenergy", "personal_vitek_", "personal_student_", "personal_stas_",],  # Стас, Витёк, Студент
     "hiphop": ["rock_light_", "rock_modernrockboy", "rock_take_the_lead", "personal_stas_",],
     "rock": ["rock_rockenergy", "rock_grunge", "rock_hard", "rock_rust", "rock_cool", "rock_lyria_", "personal_boroda_",],  # Борода
     "rock_kardan": ["rock_lyria_kardan", "rock_grunge", "rock_hard", "rock_lyria_", "personal_kardan_",],     # Кардан: его группа чаще
@@ -141,6 +141,7 @@ POOLS = {
     "fonoteka": ["fonoteka_"],     # остальная общая библиотека «эфира трасс»                                      # Бахтияр: аудиокурс английского бормочет
 }
 _REC = {}
+REC_MAX = 8                     # 29.11 (аудит B.8): сырой трек в 48 кГц — десятки МБ; кэш ограничен (LRU)
 
 
 def _recordings(style):
@@ -150,15 +151,25 @@ def _recordings(style):
     return files
 
 
-def _load(f):
-    if f not in _REC:
-        import soundfile as sf
-        from scipy.signal import resample_poly
-        from math import gcd
-        x, sr = sf.read(f, dtype="float32")
-        g = gcd(SR, sr)
-        _REC[f] = resample_poly(x, SR // g, sr // g).astype(np.float32)   # 22050 -> 48000 = 320/147
-    return _REC[f]
+def _load(f, cache=True):
+    """Декод + ресемпл в SR, всегда МОНО. cache=False — без кэша в _REC (cab_bed: сырой трек нужен
+    один раз, обработанная копия живёт в его собственном LRU-кэше магнитол)."""
+    if cache and f in _REC:
+        _REC[f] = _REC.pop(f)                   # LRU: свежий — в конец
+        return _REC[f]
+    import soundfile as sf
+    from scipy.signal import resample_poly
+    from math import gcd
+    x, sr = sf.read(f, dtype="float32")
+    if x.ndim == 2:                             # 29.11 (аудит B.8): стерео -> моно, иначе _pump писал (N,2) в (N,)
+        x = x.mean(axis=1)
+    g = gcd(SR, sr)
+    y = resample_poly(x, SR // g, sr // g).astype(np.float32)   # 22050 -> 48000 = 320/147
+    if cache:
+        _REC[f] = y
+        while len(_REC) > REC_MAX:              # LRU: вытесняем самый давно не нужный трек
+            _REC.pop(next(iter(_REC)))
+    return y
 
 
 DRUMMY = ("rock", "dance", "hiphop", "drums")         # стили, где ломоть обязан быть с барабанами (12.11: случайный ломоть попадал в лирическое окно — у Кардана играло «пианино»)

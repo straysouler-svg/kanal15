@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import torch
-from scipy.signal import butter, sosfilt
+from scipy.signal import butter, resample_poly, sosfilt
 
 ROOT = Path(__file__).resolve().parents[1]
 SR = 48000
@@ -58,6 +58,21 @@ def _db(v):
     return 10 ** (v / 20)
 
 
+_ptt_cache = {}
+
+
+def _ptt_sample(name):
+    """Lazy cache of the real PTT samples (mono float32, resampled to SR if needed)."""
+    if name not in _ptt_cache:
+        x, sr = sf.read(ROOT / "audio" / "fx" / f"{name}.wav", dtype="float32")
+        if x.ndim > 1:
+            x = x.mean(axis=1)
+        if sr != SR:
+            x = resample_poly(x, SR, sr).astype(np.float32)
+        _ptt_cache[name] = x
+    return _ptt_cache[name]
+
+
 def radio(voice, cfg, rng):
     """Key-up click -> open carrier -> band-limited, driven voice -> squelch tail."""
     v = voice / (np.max(np.abs(voice)) + 1e-9)
@@ -78,37 +93,68 @@ def radio(voice, cfg, rng):
             v[s:s + n] *= np.concatenate([np.linspace(1, 0.12, n // 4), np.full(n - 2 * (n // 4), 0.12),
                                           np.linspace(0.12, 1, n // 4)])
 
-    pre, post_tail = int(0.12 * SR), int(rng.uniform(0.18, 0.28) * SR)
+    if not cfg.get("ptt_fx"):
+        pre, post_tail = int(0.12 * SR), int(rng.uniform(0.18, 0.28) * SR)
+        roger = int(0.16 * SR) if cfg.get("roger_beep") else 0
+        total = pre + len(v) + roger + post_tail
+        out = np.zeros(total)
+
+        carrier = _noise(total, rng) * _db(cfg.get("noise_db", -30) + (9 if far else 0) + rng.uniform(-3, 3))
+        carrier[: int(0.01 * SR)] *= np.linspace(0, 1, int(0.01 * SR))
+        out += carrier[:]
+
+        # key-up click: short DC thump + burst
+        click = int(0.012 * SR)
+        out[:click] += np.hanning(click * 2)[:click] * 0.35
+
+        out[pre: pre + len(v)] += v * 0.85
+
+        if roger:
+            k = np.arange(roger)
+            beep = np.concatenate([np.sin(2 * np.pi * 1200 * k[: roger // 2] / SR),
+                                   np.sin(2 * np.pi * 900 * k[roger // 2:] / SR)])
+            env = np.minimum(1, np.minimum(k, roger - k) / (0.005 * SR))
+            out[pre + len(v): pre + len(v) + roger] += _band(beep * env, 300, 3200, 2) * 0.25
+
+        # squelch tail: loud burst of hiss when the other side lets go of the key
+        s0 = pre + len(v) + roger
+        tail = _noise(post_tail, rng) * 0.32
+        tail *= np.linspace(1.0, 0.6, post_tail)
+        out[s0:] = tail
+        out[-int(0.004 * SR):] *= np.linspace(1, 0, int(0.004 * SR))  # hard cut, no click
+
+        out = out / (np.max(np.abs(out)) + 1e-9) * _db(-3)
+        return out.astype(np.float32)
+
+    # ptt_fx: принятая тангента по эталону — 25 мс нуля, press click, несущая + голос, release hiss
     roger = int(0.16 * SR) if cfg.get("roger_beep") else 0
-    total = pre + len(v) + roger + post_tail
-    out = np.zeros(total)
+    pre_carrier = int(0.10 * SR)
+    body = np.zeros(pre_carrier + len(v) + roger)
 
-    carrier = _noise(total, rng) * _db(cfg.get("noise_db", -30) + (9 if far else 0) + rng.uniform(-3, 3))
+    carrier = _noise(len(body), rng) * _db(cfg.get("noise_db", -30) + (9 if far else 0) + rng.uniform(-3, 3))
     carrier[: int(0.01 * SR)] *= np.linspace(0, 1, int(0.01 * SR))
-    out += carrier[:]
+    body += carrier
 
-    # key-up click: short DC thump + burst
-    click = int(0.012 * SR)
-    out[:click] += np.hanning(click * 2)[:click] * 0.35
-
-    out[pre: pre + len(v)] += v * 0.85
+    body[pre_carrier: pre_carrier + len(v)] += v * 0.85
 
     if roger:
         k = np.arange(roger)
         beep = np.concatenate([np.sin(2 * np.pi * 1200 * k[: roger // 2] / SR),
                                np.sin(2 * np.pi * 900 * k[roger // 2:] / SR)])
         env = np.minimum(1, np.minimum(k, roger - k) / (0.005 * SR))
-        out[pre + len(v): pre + len(v) + roger] += _band(beep * env, 300, 3200, 2) * 0.25
+        body[pre_carrier + len(v): pre_carrier + len(v) + roger] += _band(beep * env, 300, 3200, 2) * 0.25
 
-    # squelch tail: loud burst of hiss when the other side lets go of the key
-    s0 = pre + len(v) + roger
-    tail = _noise(post_tail, rng) * 0.32
-    tail *= np.linspace(1.0, 0.6, post_tail)
-    out[s0:] = tail
-    out[-int(0.004 * SR):] *= np.linspace(1, 0, int(0.004 * SR))  # hard cut, no click
+    body[-int(0.004 * SR):] *= np.linspace(1, 0, int(0.004 * SR))  # стык с release без щелчка
+    body = body / (np.max(np.abs(body)) + 1e-9) * _db(-3)
 
-    out = out / (np.max(np.abs(out)) + 1e-9) * _db(-3)
-    return out.astype(np.float32)
+    press = _ptt_sample("ptt_press_click")
+    press = press / (np.max(np.abs(press)) + 1e-9) * _db(-6.0)
+    release = _ptt_sample("ptt_release_hiss")
+    release = release / (np.max(np.abs(release)) + 1e-9) * _db(-7.0)
+    release[-int(0.004 * SR):] *= np.linspace(1, 0, int(0.004 * SR))  # последний сэмпл = 0.0
+
+    lead = np.zeros(int(0.025 * SR), dtype=np.float32)
+    return np.concatenate([lead, press, body, release]).astype(np.float32)
 
 
 # ---------------------------------------------------------------- main

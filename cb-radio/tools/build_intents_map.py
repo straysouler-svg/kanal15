@@ -25,9 +25,9 @@ RU = {"mihalych": "Михалыч", "stas": "Стас", "yanek": "Янек", "la
       "soroka": "Сорока", "student": "Студент", "professor": "Профессор", "petrovna": "Петровна", "ten": "Тень",
       "vitek": "Витёк", "sova": "Сова", "ment": "Палыч", "kardan": "Кардан", "lisa": "Лиса", "rustam": "Рустам",
       "bahti": "Бахтияр", "vera": "Вера",
-      # служебный голос вне NAMES (бухгалтерия эфира; факт с Доски: «Новости buh озвучены (Мария EL)»)
+      # служебный голос в NAMES (бухгалтерия эфира; своей заметки в Персонажи/ нет)
       "buh": "Бухгалтерия (Мария)"}
-SERVICE = {"buh"}   # не из NAMES — на карте помечаются как служебные голоса
+SERVICE = {"buh"}   # служебный голос (в NAMES для адресата, но без заметки в Персонажи/)
 
 # Тематические кластеры (разбивка по смыслу комментариев в intents.py).
 # Внутри кластера интенты идут в ПОРЯДКЕ ПРИОРИТЕТА (первый совпавший стем побеждает).
@@ -37,13 +37,13 @@ CLUSTERS = [
                       "praise", "greet", "bye"]),
     ("Личное и отношения", ["rude", "bot", "mock", "swear_q", "swear_calm", "flare", "looks", "handle",
                             "musya", "nostalgia_echo", "family", "family_edge", "health_small", "football",
-                            "health", "experience"]),
-    ("Дорога и полиция", ["eta", "horn", "dist", "meet", "police", "traffic_local", "alert_other",
+                            "health", "experience", "philosophy"]),
+    ("Дорога и полиция", ["police_rules", "eta", "horn", "dist", "meet", "police", "traffic_local", "alert_other",
                           "road_rage3rd", "road", "road_ask", "station_detail", "season_local", "weather",
-                          "night"]),
+                          "night", "game_world"]),
     ("Работа и техника", ["salary", "haul_work", "truck_market", "fav_city", "truck", "bus", "help",
                           "tech_cab", "barter", "where", "life_route"]),
-    ("Быт и развлечения", ["music_down", "music_up", "song", "food", "joke", "story"]),
+    ("Быт и развлечения", ["music_down", "music_up", "song", "book", "food", "joke", "story", "cab_life"]),
 ]
 
 # Пулы-варианты: интент роутится не на голый intent/<kind>, а на несколько пулов
@@ -59,16 +59,16 @@ VARIANT_POOLS = {
     "horn": ["horn"],          # сцена гудка: reactions/horn (horn_scene), не intent/horn
 }
 POOL_NOTES = {
+    "police_rules": "общие правила/штрафы/тахограф/весы/запреты фур (отделено от живой police 29.11, Экзамен-800 v4)",
     "musya": "пула intent/musya намеренно нет — отвечает Борода через _musya_answer (story/musya)",
-    "football": "пула нет — честное «не знаю» (player/dunno), не «принял»",
-    "hush": "пула пока нет — «принял» (player/ack), эфир стихает",
+    "football": "пул intent/football озвучен, но cb_radio.py пока роутит в player/dunno",
     "music_down": "пула пока нет — cab_bed реально приглушает магнитолу адресата, голосом фолбэк player/ack",
     "music_up": "пула пока нет — фолбэк player/ack",
     "bus": "пул появится через tools/add_bus_lines.py; пока честное «не знаю»",
     "horn": "сцена гудка reactions/horn (again/ask_day/ask_night/far/missed/seen) — horn_scene, не intent-пул",
     "knows": "без пула — ответ по графу знакомств (canon_relations), см. Граф знакомств",
     "calm_down": "без пула — да/нет по настроению, с последствием (обработка в answer)",
-    "support": "без пула — настроение +1 (уставшему +2), ответ общий ack/dunno",
+    "support": "настроение +1 (уставшему +2), отвечает пул intent/support (при пустом — praise)",
     "sorry": "без пула — извинение обидевшемуся (фолбэк player/ack)",
 }
 
@@ -148,7 +148,7 @@ def main():
                     emit(f'    {pid}["reactions/{rel}"]')
                     emit(f"    i_{kind} --> {pid}")
                     for a in acts:
-                        label = RU.get(a, a) + (" · служебный голос, не из NAMES" if a in SERVICE else "")
+                        label = RU.get(a, a) + (" · служебный голос" if a in SERVICE else "")
                         emit(f'    a_{a}["{esc(label)}"]')
                         emit(f"    {pid} --> a_{a}")
             else:
@@ -170,7 +170,7 @@ def main():
         for rel in VARIANT_POOLS.get(kind, [f"intent/{kind}"]):
             for a in pool_actors(rel):
                 per_actor[a] = per_actor.get(a, 0) + 1
-    actor_summary = ", ".join((f"[[{RU[a]}]]" if a in names else RU.get(a, a) + " — служебный голос")
+    actor_summary = ", ".join((f"[[{RU[a]}]]" if a in names and a not in SERVICE else RU.get(a, a) + " — служебный голос")
                               + f" ({n})" for a, n in sorted(per_actor.items(), key=lambda kv: -kv[1]))
 
     note = f"""---
@@ -189,7 +189,7 @@ tags: [инфра]
 
 ## Сводка
 
-- Интентов: {len(order)}; стемов-триггеров: {total_stems}; актёров: {len(names)} из NAMES + {len(SERVICE & set(per_actor))} служебный голос ({", ".join(sorted(SERVICE & set(per_actor)))}).
+- Интентов: {len(order)}; стемов-триггеров: {total_stems}; актёров: {len(set(names) - SERVICE)} водителей + {len(SERVICE & set(per_actor))} служебный голос ({", ".join(sorted(SERVICE & set(per_actor)))}).
 - Без своего пула (фолбэк ack/dunno): {len(no_pool)} — {", ".join(f"`{k}`" for k in no_pool)}.
 - Озвученных ответов по пулам: {actor_summary}.
 

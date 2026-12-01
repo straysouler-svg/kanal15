@@ -27,12 +27,14 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_v, "1")
 
 import ctypes  # noqa: E402
+import gc  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import random  # noqa: E402
 import re  # noqa: E402
 import socket  # noqa: E402
 import struct  # noqa: E402
+import tempfile  # noqa: E402
 import threading  # noqa: E402
 import sys  # noqa: E402
 import time  # noqa: E402
@@ -43,7 +45,7 @@ import numpy as np  # noqa: E402
 import sounddevice as sd  # noqa: E402
 import soundfile as sf  # noqa: E402
 
-from report_log import pick_log_fragment  # noqa: E402  # P0-3 (19.11): фрагмент журнала для отчёта — чистый модуль
+from report_log import pick_log_fragment, mask_speech  # noqa: E402  # P0-3 (19.11): фрагмент журнала для отчёта — чистый модуль; 29.11 (аудит A.14): mask_speech — единая маскировка слов игрока
 import streampeek  # noqa: E402  # 19.11 (stream_viewers_pilot): счётчик зрителей YouTube — модуль, в рации только узкий вызов (урок 9)
 import voicedsp  # noqa: E402  # 22.11: DSP-модуль голосов проезжих (только foreign.*/streambot/night_mystic, пилот voicedsp_pilot)
 
@@ -60,12 +62,24 @@ PHRASES_JSON = ROOT / "phrases" / "level3_eleven.json"
 PERSONAL_PHRASES = ROOT / "phrases" / "personal_local.json"   # локальный личный оверлей (Железяка): не в git, не в релиз
 AUDIO_ROOT = ROOT / "audio"
 
+# 29.11 (предрелизный аудит B.1): признак «нет консоли» считаем ЗДЕСЬ, до main() — main переназначает
+# sys.stdout на devnull, после чего любая проверка «sys.stdout is None» навсегда ложна (pythonw/exe
+# теряли диалог повторного запуска, --quit и понятный crash-box)
+WINDOWLESS = sys.stdout is None
+
 
 def load_phrases():
     """level3_eleven.json + локальный overlay personal_local.json. Оверлей ТОЛЬКО дописывает
     строки в конец пулов reactions (позиции озвученного/manifest.json не сдвигаются).
-    Файла нет или он битый -> голый эфир (релиз без личного пула работает)."""
-    d = json.loads(PHRASES_JSON.read_text(encoding="utf-8"))
+    Файла нет или он битый -> голый эфир (релиз без личного пула работает).
+    29.11 (аудит A.3): битый основной файл — ПОНЯТНАЯ ошибка в журнал, а не безмолвный краш."""
+    try:
+        d = json.loads(PHRASES_JSON.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError) as e:
+        log(f"файл фраз {PHRASES_JSON.name} битый/не читается: {e!r}", ch="ОШИБКА")
+        raise
     try:
         p = json.loads(PERSONAL_PHRASES.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -139,6 +153,19 @@ def _rel(p):
         return None
 
 
+def _tmp_wav(name):
+    """Временный wav для обработанного звука (_foreign.wav/_murmur.wav). 29.11 (предрелизный аудит
+    A.11): пишем в %TEMP%\\kanal15, а не в ROOT — установка в Program Files без прав записи роняла
+    ответ иностранцу и ночной мурмур. Базовые имена СОХРАНЯЮТСЯ: на path.name опираются проверки
+    в Player.file() и гейт cab_bed."""
+    d = Path(tempfile.gettempdir()) / "kanal15"
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return d / name
+
+
 def variant_of(p):
     """The file to play for this line in the chosen variant; None = this line must not be played
     (it calls the player by a name and has no version for this variant yet)."""
@@ -185,7 +212,8 @@ DEFAULT_CFG = {
     "stream_banter_max_s": 150,    # (было 120-240; бантер звучит ТОЛЬКО в режиме стрима, обычная езда не задета)
     "stream_banter_cool_s": [120, 240],   # 20.11: кулдаун на актёра после обращения (было 180-360)
     "horn_button": {"device": "", "button": None},  # «кнопка гудка» для ответа водителю: как тангента (winmm)
-    "ptt": {"device": "R5 Base", "button": 23},  # 0-based (pygame); ETS2 controls.sii joy.bN = N-1
+    "ptt": {"device": "", "button": None},  # 29.11 (аудит A.1): пустой дефолт — у руля пользователя нет «R5 Base»;
+                                           # 0-based (pygame); ETS2 controls.sii joy.bN = N-1
     "lock_port": 47819,
     "guest": {"port": 47821, "enabled": False},   # «онлайн-конвой» (этап 1): хозяин слушает гостя на 127.0.0.1 (выкл по умолчанию)
     "convoy": {"bind": "127.0.0.1", "pin": "", "host": "127.0.0.1:47821"},
@@ -236,7 +264,7 @@ def log(msg, ch=None, tb=None):
         _log_buf.append([line, 1])
     now_m = time.monotonic()
     if now_m - _flush_t[0] > _FLUSH_EVERY:
-        _flush_log()
+        _flush_log(auto=True)             # 29.11 (аудит B.14): таймерный флаш перепроверяет _flush_t под локом
 
 
 LOG_CAP = 10 * 1024 * 1024            # головной cb_radio.log ~10 МБ, хвост — в архив
@@ -251,73 +279,123 @@ _log_lock = threading.Lock()          # P1-9: защита буфера; фай�
 _flush_t = [time.monotonic()]
 
 
-def _append_file(path, chunk, cap):
-    try:
-        old = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
-        body = chunk + old
-        enc = body.encode("utf-8")
-        if len(enc) > cap:
-            keep = enc[: cap // 2].decode("utf-8", "ignore")
-            body = keep
-        path.write_text(body, encoding="utf-8")
-    except OSError:
-        pass
+_flush_lock = threading.Lock()        # 29.11 (аудит B.14): тело флаша (запись + ротация) — атомарно
+_err_lock = threading.RLock()         # 29.11 (аудит B.14): _err_write/_ERR_SEEN зовутся из любых потоков
+_ERR_SEEN_MAX = 200                   # потолок словаря ошибок (динамические тексты не раздувают его)
 
 
 def _err_write(head, tb_text):
     """cb_radio_errors.log (11.11): каждая запись с датой; стек — при первом появлении,
-    повторы той же ошибки — счётчиком «×N» в заголовке, трассировка один раз."""
+    повторы той же ошибки — счётчиком «×N» в заголовке, трассировка один раз.
+    29.11 (аудит B.14): всё под _err_lock (excepthook'и зовут из разных потоков); в _ERR_SEEN
+    храним и ТЕКУЩИЙ заголовок в файле — повторы ×3, ×4… обновляют ту же строку (раньше со
+    второго повтора replace не находил «hdr\\n» и плодил новые заголовки-дубли)."""
     now = datetime.now()
-    ent = _ERR_SEEN.get(head)
+    with _err_lock:
+        ent = _ERR_SEEN.get(head)
+        try:
+            old = ERR_FILE.read_text(encoding="utf-8", errors="replace") if ERR_FILE.exists() else ""
+            if ent is None:
+                hdr = f"{now:%Y-%m-%d} {head}"
+                while len(_ERR_SEEN) >= _ERR_SEEN_MAX:      # FIFO: самые старые заголовки уходят
+                    _ERR_SEEN.pop(next(iter(_ERR_SEEN)))
+                _ERR_SEEN[head] = [1, hdr, hdr]             # count, базовый заголовок, заголовок в файле
+                rec = hdr + "\n" + (tb_text.strip() + "\n" if tb_text.strip() else "") + "\n"
+                body = rec + old
+            else:
+                ent[0] += 1
+                new_hdr = f"{ent[1]}  ×{ent[0]}"
+                body = old.replace(ent[2] + "\n", new_hdr + "\n", 1)
+                ent[2] = new_hdr
+                if body == old:                      # заголовок не нашёлся (кап обрезал) — пишем заново
+                    body = new_hdr + "\n" + old
+            enc = body.encode("utf-8")
+            if len(enc) > ERR_CAP:
+                body = enc[: ERR_CAP // 2].decode("utf-8", "ignore")
+            ERR_FILE.write_text(body, encoding="utf-8")
+        except OSError:
+            pass
+
+
+_ERR_SEEN = {}          # head -> [count, базовый заголовок, текущий заголовок в файле]; ≤ _ERR_SEEN_MAX
+
+
+def _rotate_log(old):
+    """LOG_CAP превышен (вызывается под _flush_lock): весь текущий лог — в голову архива (суммарно
+    ≤ ARC_KEEP), в головном журнале остаётся свежая половина. 29.11 (аудит B.14): прежний архив
+    НЕ читаем целиком в RAM (до 90 МБ) — потоково, только префикс, который ещё влезает под кап;
+    срезы — строго по границе строки \\n (UTF-8 символы не рвём)."""
+    half = len(old) // 2
+    cut = old.find(b"\n", half)                     # граница строки, не середина UTF-8 символа
+    keep = old[cut + 1:] if cut >= 0 else old[half:]
     try:
-        old = ERR_FILE.read_text(encoding="utf-8", errors="replace") if ERR_FILE.exists() else ""
-        if ent is None:
-            hdr = f"{now:%Y-%m-%d} {head}"
-            _ERR_SEEN[head] = [1, hdr]
-            rec = hdr + "\n" + (tb_text.strip() + "\n" if tb_text.strip() else "") + "\n"
-            body = rec + old
-        else:
-            ent[0] += 1
-            new_hdr = f"{ent[1]}  ×{ent[0]}"
-            body = old.replace(ent[1] + "\n", new_hdr + "\n", 1)
-            if body == old:                      # заголовок не нашёлся (кап обрезал) — пишем заново
-                body = new_hdr + "\n" + old
-        enc = body.encode("utf-8")
-        if len(enc) > ERR_CAP:
-            body = enc[: ERR_CAP // 2].decode("utf-8", "ignore")
-        ERR_FILE.write_text(body, encoding="utf-8")
+        tmp = ARC_FILE.with_name(ARC_FILE.name + ".tmp")
+        truncated = False
+        with open(tmp, "wb") as out:
+            head = old[:ARC_KEEP]                   # как прежде: (old + arc_old)[:ARC_KEEP]
+            out.write(head)
+            truncated = len(old) > len(head)        # текущий лог сам не влез под кап
+            left = ARC_KEEP - len(head)             # сколько прежнего архива ещё влезает под кап
+            if left > 0 and ARC_FILE.exists():
+                with open(ARC_FILE, "rb") as f:
+                    while left > 0:
+                        b = f.read(min(1 << 20, left))
+                        if not b:
+                            break
+                        out.write(b)
+                        left -= len(b)
+                    truncated = truncated or bool(f.read(1))   # в прежнем архиве остался хвост
+        if truncated:                               # кап разрезал строку — отступаем к последнему \n
+            with open(tmp, "r+b") as f:
+                sz = f.seek(0, 2)
+                back = min(sz, 1 << 16)
+                f.seek(sz - back)
+                p = f.read().rfind(b"\n")
+                if 0 <= p < back - 1:
+                    f.truncate(sz - back + p + 1)
+        os.replace(tmp, ARC_FILE)
+    except OSError:
+        pass
+    try:
+        LOG_FILE.write_bytes(keep)                  # хронология: режем СТАРЫЕ строки с головы
     except OSError:
         pass
 
 
-_ERR_SEEN = {}
-
-
-def _flush_log():
+def _flush_log(auto=False):
     """Записать накопленную порцию В КОНЕЦ файла (append-only, хронология — P1-9).
-    Под lock буфер меняется на свежий пустой список (записи, пришедшие во время
-    записи chunk, НЕ теряются и не стираются), весь файловый I/O — вне lock.
+    Под _log_lock буфер меняется на свежий пустой список (записи, пришедшие во время
+    записи chunk, НЕ теряются и не стираются), файловый I/O — вне _log_lock; всё тело
+    (включая ротацию) — под _flush_lock. 29.11 (аудит B.14): auto=True (таймер из log())
+    внутри лока перепроверяет _flush_t[0] — если другой поток только что сбросил буфер,
+    выходим (гонка ротации исключена); явный вызов (перед выходом) пишет всегда.
     При превышении капа старые строки (голова файла) уходят в архив."""
-    _flush_t[0] = time.monotonic()
-    with _log_lock:
-        if not _log_buf:
+    with _flush_lock:
+        now_m = time.monotonic()
+        if auto and now_m - _flush_t[0] <= _FLUSH_EVERY:
             return
-        chunk = "".join(t + (f"  ×{n}" if n > 1 else "") + "\n" for t, n in _log_buf)
-        _log_buf[:] = []
+        _flush_t[0] = now_m
+        with _log_lock:
+            if not _log_buf:
+                return
+            chunk = "".join(t + (f"  ×{n}" if n > 1 else "") + "\n" for t, n in _log_buf)
+            _log_buf[:] = []
+        try:
+            with open(LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(chunk)
+            if LOG_FILE.stat().st_size > LOG_CAP:
+                _rotate_log(LOG_FILE.read_bytes())
+        except OSError:
+            pass
+
+
+def _flush_and_exit(code=0):
+    """29.11 (предрелизный аудит A.15): os._exit обходит atexit(_flush_log) — журнал терял
+    последние ~2 с записей (включая строку «выход …»). Сначала флаш, потом выход."""
     try:
-        with open(LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(chunk)
-        size = LOG_FILE.stat().st_size
-        if size > LOG_CAP:
-            old = LOG_FILE.read_bytes()
-            try:
-                arc_old = ARC_FILE.read_bytes() if ARC_FILE.exists() else b""
-                ARC_FILE.write_bytes((old + arc_old)[:ARC_KEEP])
-            except OSError:
-                pass
-            LOG_FILE.write_bytes(old[len(old) // 2:])   # хронология: режем СТАРЫЕ строки с головы
-    except OSError:
-        pass
+        _flush_log()
+    finally:
+        os._exit(code)
 
 
 def _log_excepthook(exc_type, exc, tb):
@@ -344,12 +422,50 @@ import atexit  # noqa: E402
 atexit.register(_flush_log)
 
 
+CFG_LOCK = threading.RLock()      # 29.11 (аудит A.3): все чтения/записи config.json — под одним локом
+                                  # (трей, главный цикл, диалоги); запись — атомарная, через json_store
+
+
+def save_cfg(cfg):
+    """Атомарно сохранить конфиг на диск (json_store: temp -> fsync -> replace, старое в .bak).
+    Вызывать под CFG_LOCK (внутри тоже берётся — RLock)."""
+    import json_store
+    with CFG_LOCK:
+        json_store.save_json(CFG_FILE, cfg, log=log, indent=2)
+
+
+def update_cfg(mutator):
+    """Прочитать config.json (откат к .bak/default при повреждении), применить mutator(cur) к словарю
+    на диске и атомарно сохранить. Потокобезопасно. -> словарь, который ушёл на диск."""
+    import json_store
+    with CFG_LOCK:
+        cur = json_store.load_json(CFG_FILE, log=log)
+        if not isinstance(cur, dict):
+            cur = {}
+        mutator(cur)
+        json_store.save_json(CFG_FILE, cur, log=log, indent=2)
+        return cur
+
+
 def load_cfg():
+    """DEFAULT_CFG + config.json. Битый JSON — откат к .bak, далее к DEFAULT_CFG с записью в журнал
+    (29.11, аудит A.3): старт раньше умирал на json.loads до входа в главный цикл."""
+    import json_store
     cfg = dict(DEFAULT_CFG)
-    if CFG_FILE.exists():
-        cfg.update(json.loads(CFG_FILE.read_text(encoding="utf-8-sig")))
-    else:
-        CFG_FILE.write_text(json.dumps(DEFAULT_CFG, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        got = json_store.load_json(CFG_FILE, log=log)
+    except Exception as e:
+        log(f"config.json не прочитался ({e!r}) — настройки по умолчанию", ch="ОШИБКА")
+        got = None
+    if isinstance(got, dict):
+        cfg.update(got)
+    elif got is not None:
+        log("config.json: содержимое не словарь — настройки по умолчанию", ch="ОШИБКА")
+    if not CFG_FILE.exists():
+        try:
+            save_cfg(cfg)                    # первый запуск: создать файл дефолтами
+        except OSError as e:
+            log(f"config.json не создался: {e!r}")
     return cfg
 
 
@@ -358,6 +474,36 @@ _k = ctypes.WinDLL("kernel32", use_last_error=True)
 _k.OpenFileMappingW.restype = ctypes.c_void_p
 _k.MapViewOfFile.restype = ctypes.c_void_p
 _k.MapViewOfFile.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_size_t]
+_k.CloseHandle.argtypes = [ctypes.c_void_p]
+_k.UnmapViewOfFile.restype = ctypes.c_int
+_k.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+
+
+class _MEMINFO(ctypes.Structure):
+    """MEMORY_BASIC_INFORMATION (x64) — для VirtualQuery: проверяем RegionSize отображённой области."""
+    _fields_ = [("BaseAddress", ctypes.c_void_p), ("AllocationBase", ctypes.c_void_p),
+                ("AllocationProtect", ctypes.c_uint32), ("PartitionId", ctypes.c_uint16),
+                ("RegionSize", ctypes.c_size_t), ("State", ctypes.c_uint32),
+                ("Protect", ctypes.c_uint32), ("Type", ctypes.c_uint32)]
+
+
+_k.VirtualQuery.restype = ctypes.c_size_t
+_k.VirtualQuery.argtypes = [ctypes.c_void_p, ctypes.POINTER(_MEMINFO), ctypes.c_size_t]
+
+
+def _view_size(p):
+    """Размер отображённой области по указателю p (0 при сбое). 29.11 (аудит B.13): телеметрию
+    читаем только в пределах реального RegionSize — иначе нативный Access Violation (C0000005),
+    если в системе открыт урезанный сегмент старой копии плагина."""
+    if not p:
+        return 0
+    i = _MEMINFO()
+    try:
+        if not _k.VirtualQuery(ctypes.c_void_p(p), ctypes.byref(i), ctypes.sizeof(i)):
+            return 0
+        return int(i.RegionSize)
+    except Exception:
+        return 0
 
 
 class Game:
@@ -372,12 +518,29 @@ class Game:
         h = _k.OpenFileMappingW(4, False, "Local\\SimTelemetryETS2")
         if h:
             self._p = _k.MapViewOfFile(h, 4, 0, 0, 0)
+            # 29.11 (аудит A.10): handle маппинга после MapView держать не нужно — view ссылается
+            # на объект сам; открытый handle течь каждый переподключением не должен
+            _k.CloseHandle(h)
+
+    def close(self):
+        """29.11 (аудит A.10): отпустить view (игра закрыта дольше 10 с). При новом запуске ETS2
+        state()/_open() откроет память заново — иначе держали бы мёртвый сегмент старой сессии."""
+        if self._p:
+            try:
+                _k.UnmapViewOfFile(self._p)
+            except Exception:
+                pass
+            self._p = None
+        self._last_t = None
 
     def state(self, require_engine):
         if not self._p:
             self._open()
             if not self._p:
                 return "no_game"
+        if _view_size(self._p) < 600:            # сегмент меньше ожидаемого (чужая/старая копия) — читать нельзя
+            self.close()
+            return "no_game"
         b = ctypes.string_at(self._p, 600)
         t, paused = struct.unpack_from("<II", b, 0)
         now = time.monotonic()
@@ -393,20 +556,20 @@ class Game:
 
     def wipers(self):
         """Your wipers are on = it rains around you (Funbit map byte 581)."""
-        if not self._p:
+        if not self._p or _view_size(self._p) < 600:
             return False
         return bool(ctypes.string_at(self._p, 600)[581])
 
     def lights_high(self):
         """Дальний свет включён (Funbit map byte 592 = lightsBeamHigh, структура Funbit 11.11;
         вживую ещё не проверен — см. prompts/report_shturman_2026-11-11.md). «Моргание» = нарастающий фронт."""
-        if not self._p:
+        if not self._p or _view_size(self._p) < 600:
             return False
         return bool(ctypes.string_at(self._p, 600)[592])
 
     def pos(self):
         """(x, z, game minutes) - truck world position and the game clock (minutes since game start)."""
-        if not self._p:
+        if not self._p or _view_size(self._p) < 200:
             return None
         b = ctypes.string_at(self._p, 200)
         x, _, z = struct.unpack_from("<3f", b, 40)
@@ -419,9 +582,18 @@ class Fines:
     def __init__(self):
         self._p, self._last = None, None
 
+    def close(self):
+        """29.11 (аудит A.10): отпустить view — при новом запуске ETS2 poll() откроет память заново."""
+        if self._p:
+            try:
+                _k.UnmapViewOfFile(self._p)
+            except Exception:
+                pass
+            self._p = None
+
     def dest(self):
         """Destination city id of your job (offset found 2026-11-04 with tools/probe_job.py), "" = no job."""
-        if not self._p:
+        if not self._p or _view_size(self._p) < 2748:      # 2684 + 64 (аудит B.13: не читаем за границей)
             return ""
         return ctypes.string_at(self._p + 2684, 64).split(b"\0")[0].decode("ascii", "replace")
 
@@ -432,10 +604,14 @@ class Fines:
                 h = _k.OpenFileMappingW(4, False, name)
                 if h:
                     self._p = _k.MapViewOfFile(h, 4, 0, 0, 0)
+                    _k.CloseHandle(h)     # 29.11 (аудит A.10): handle после MapView закрываем сразу
                     log("штрафы и заказ: читаю " + name.split(chr(92))[-1])
                     break
             if not self._p:
                 return None
+        if _view_size(self._p) < 4400:                      # урезанный сегмент старого плагина — читать нельзя
+            self.close()
+            return None
         b = ctypes.string_at(self._p, 4400)
         offence = b[3436:3500].split(b"\0")[0].decode("ascii", "replace")
         sig = (offence, struct.unpack_from("<i", b, 4216)[0], struct.unpack_from("<i", b, 4304)[0])
@@ -462,6 +638,15 @@ class Bus:
     def __init__(self):
         self._p = None
 
+    def close(self):
+        """29.11 (аудит A.10): отпустить view — при новом запуске ETS2 _attach() откроет память заново."""
+        if self._p:
+            try:
+                _k.UnmapViewOfFile(self._p)
+            except Exception:
+                pass
+            self._p = None
+
     def _attach(self):
         if self._p:
             return True
@@ -469,12 +654,16 @@ class Bus:
             h = _k.OpenFileMappingW(4, False, name)
             if h:
                 self._p = _k.MapViewOfFile(h, 4, 0, 0, 0)
+                _k.CloseHandle(h)         # 29.11 (аудит A.10): handle после MapView закрываем сразу
                 log("автобусный DLC: читаю " + name.split(chr(92))[-1])
                 return True
         return False
 
     def is_bus(self, bus_ids):
         if not self._attach():
+            return False
+        if _view_size(self._p) < 2492:                          # 2428 + 64 (аудит B.13: не читаем за границей)
+            self.close()
             return False
         vid = ctypes.string_at(self._p + 2428, 64).split(b"\0")[0].decode("ascii", "replace")
         return bus_match(vid, bus_ids)
@@ -512,6 +701,39 @@ def _input_name(key):
     return key.name if hasattr(key, "name") else (key.char if getattr(key, "char", None) else str(key))
 
 
+# 29.11 (аудит, регрессия русской раскладки PTT): русская ЙЦУКЕН -> физический VK латинской клавиши
+# (Windows даёт клавишам один и тот же VK независимо от раскладки: «м» и «v» — это 86 = ord("V")).
+# Без таблицы _vk_of_name('м') давал ord('М') == 1052 — GetAsyncKeyState(1052) всегда 0, привязки «м» мертвы.
+_RU_VK = {
+    "Й": 0x51, "Ц": 0x57, "У": 0x45, "К": 0x52, "Е": 0x54, "Н": 0x59,
+    "Г": 0x55, "Ш": 0x49, "Щ": 0x4F, "З": 0x50, "Х": 0xDB, "Ъ": 0xDD,
+    "Ф": 0x41, "Ы": 0x53, "В": 0x44, "А": 0x46, "П": 0x47, "Р": 0x48,
+    "О": 0x4A, "Л": 0x4B, "Д": 0x4C, "Ж": 0xBA, "Э": 0xDE,
+    "Я": 0x5A, "Ч": 0x58, "С": 0x43, "М": 0x56, "И": 0x42, "Т": 0x4E,
+    "Ь": 0x4D, "Б": 0xBC, "Ю": 0xBE, "Ё": 0xC0,
+}
+
+
+def _vk_of_name(name):
+    """29.11 (аудит B.10): virtual-key code для односимвольного имени клавиши (физическая клавиша —
+    не зависит от раскладки/Shift: «v» и русское «м» — это один vk). Не вычислим -> None,
+    тогда сравнение fallback'ится на имена."""
+    if isinstance(name, str) and len(name) == 1:
+        ch = name.upper()
+        if ch.isascii() and ch.isalnum():
+            return ord(ch)
+        return _RU_VK.get(ch)      # русская буква -> VK физической клавиши; прочий не-ASCII -> None (fallback на имя)
+    return None
+
+
+def _key_vk(key):
+    """vk события pynput: у KeyCode — .vk, у enum-клавиш (Key.enter и т.п.) — .value.vk."""
+    vk = getattr(key, "vk", None)
+    if vk is None:
+        vk = getattr(getattr(key, "value", None), "vk", None)
+    return vk
+
+
 _WINMM_LOCK = threading.RLock()    # все вызовы winmm из любого потока — только через него (crash.log 08.11.2026);
                                    # RLock: _scan_winmm лочит и вызывает _winmm_buttons
 
@@ -546,9 +768,13 @@ class PTT:
     reconnecting (Pit House re-plugs the R5 base when a game starts). 1.28: the tray «переназначить кнопку» applies
     the new button right away - want_rebind is picked up by poll(), in the one thread that touches pynput/SDL."""
     RESCAN_S = 2.0
+    MAX_HOLD_S = 45.0    # 29.11 (аудит B.10): удержание дольше — авто-сброс (защита от залипшей тангенты)
 
     def __init__(self, cfg):
+        import queue
         self.down, self.t_down, self.presses = False, 0.0, []
+        self._ptt_lock = threading.Lock()    # 29.11 (аудит A.7): down/presses/was_playing — между poll и слушателями
+        self._ev_q = queue.Queue()           # события клавиатуры/мыши из потоков pynput — исполняет только poll()
         self.was_playing, self.cut = False, None
         self.ears = None         # set in main(): microphone + speech recognition
         self.on_rebind = None    # set in main(): called after rebind() (the mic may need to wake up)
@@ -567,6 +793,7 @@ class PTT:
     def _start_backend(self, c):
         """keyboard / mouse / winmm / pygame, in this order; re-runnable at any moment (tray «переназначить кнопку»)."""
         self.dev, self.btn = str(c.get("device", "")).lower(), c.get("button")
+        self.btn_vk = _vk_of_name(self.btn) if self.dev == "keyboard" else None   # 29.11 (аудит B.10): сравнение по vk
         self.ok = False
         self.backend = None
         self.jid, self.js = None, {}
@@ -577,21 +804,24 @@ class PTT:
             return
         if self.dev in ("keyboard", "mouse") and isinstance(self.btn, str):
             # 1.27: keyboard PTT for players without a wheel; 1.28: any mouse button too
+            # 29.11 (аудит A.7/B.10): callback'и pynput ТОЛЬКО ставят заявку в очередь — sd.play/sd.stop,
+            # ears и PLAYER трогает poll() в единственном потоке опроса; сравнение клавиш — по vk
+            # (физическая клавиша, не зависит от раскладки/Shift), fallback — по имени
             try:
                 from pynput import keyboard, mouse
                 src = keyboard if self.dev == "keyboard" else mouse
                 def on_press(key):
                     try:
-                        if _input_name(key) == self.btn and not self.kb_down:
+                        if self._kb_match(key) and not self.kb_down:
                             self.kb_down = True
-                            self._press()
+                            self._ev_q.put("down")
                     except Exception:
                         pass
                 def on_release(key):
                     try:
-                        if _input_name(key) == self.btn and self.kb_down:
+                        if self._kb_match(key) and self.kb_down:
                             self.kb_down = False
-                            self._release()
+                            self._ev_q.put("up")
                     except Exception:
                         pass
                 self.listener = src.Listener(on_press=on_press, on_release=on_release)
@@ -702,18 +932,46 @@ class PTT:
         log(f"тангента: {'найдена на ' + found[0] if found else 'устройство не найдено'} "
             f"(кнопка {self.btn}, pygame); устройства: {', '.join(names)}")
 
+    def _kb_match(self, key):
+        """29.11 (аудит B.10): клавиша — та, что привязана? По vk (физическая клавиша: «v»/«м» — одно),
+        fallback на имя, если vk нет ни у привязки, ни у события."""
+        if self.btn_vk is not None:
+            vk = _key_vk(key)
+            if vk is not None:
+                return vk == self.btn_vk
+        return _input_name(key) == self.btn
+
     def _sound(self, edge):
         if edge in self.snd:
             try:
                 sd.play(*self.snd[edge], device=self.device)   # non-blocking, nothing else plays now
             except Exception as e:
+                if self.device:
+                    # 29.11 (аудит A.8): устройство из конфига не отвечает — одна попытка с device=None
+                    try:
+                        sd.play(*self.snd[edge])
+                        return
+                    except Exception:
+                        pass
                 log(f"звук тангенты: {e!r}")
 
     def _press(self):
-        self.down, self.t_down = True, time.monotonic()
-        self.was_playing, self.cut = PLAYER.playing, PLAYER.speaker
+        # 29.11 (аудит A.7): идемпотентно и под локом — заявки из pynput и опрос winmm/pygame сходятся здесь
+        with self._ptt_lock:
+            if self.down:
+                return
+            self.down = True
+            self.t_down = time.monotonic()
+            self.was_playing, self.cut = PLAYER.playing, PLAYER.speaker
         if PLAYER.playing:
             sd.stop()        # you can't hear the channel while you transmit
+        if (PLAYER.cfg or {}).get("ads_pilot"):
+            # 29.11 (аудит B.10): реклама ads играет мимо PLAYER (sd.play напрямую) — тангентой глушим и её
+            try:
+                import ads
+                ads.stop()
+            except Exception:
+                pass
         if GUEST_HOOK:                       # онлайн-конвой: вторая рация глушит свой эфир
             GUEST_HOOK("down")
         self._sound("press")
@@ -721,22 +979,56 @@ class PTT:
             self.ears.start()
 
     def _release(self):
-        self.down = False
+        with self._ptt_lock:
+            if not self.down:
+                return
+            self.down = False
+            dur = time.monotonic() - self.t_down
+            was_playing, cut = self.was_playing, self.cut
         job = self.ears.stop() if self.ears else None
         if GUEST_HOOK:                       # онлайн-конвой: эфир у обеих раций снова открыт
             GUEST_HOOK("up")
-        self.presses.append((time.monotonic() - self.t_down, self.was_playing, self.cut, job))
+        with self._ptt_lock:
+            self.presses.append((dur, was_playing, cut, job))
         self._sound("release")
 
     def poll(self):
         if self.want_rebind is not None:      # 1.28: tray «переназначить кнопку» — applied here so pynput/SDL
             c, self.want_rebind = self.want_rebind, None      # calls stay in the one thread that polls
             self.rebind(c)
+        # 29.11 (аудит A.7/B.10): заявки клавиатуры/мыши из потоков pynput — исполняем только здесь,
+        # в единственном потоке опроса (sd.stop/sd.play напрямую из callback'ов больше не зовём)
+        import queue
+        try:
+            while True:
+                ev = self._ev_q.get_nowait()
+                if ev == "down":
+                    self._press()
+                else:
+                    self._release()
+        except queue.Empty:
+            pass
+        # 29.11 (аудит B.10): залипшая тангента — авто-сброс по таймауту удержания
+        if self.down and time.monotonic() - self.t_down > self.MAX_HOLD_S:
+            log(f"тангента: удержание дольше {self.MAX_HOLD_S:.0f} с — авто-сброс (защита от залипания)")
+            self.kb_down = False
+            self._release()
+        # 29.11 (аудит B.10): клавиатурная тангента — on_release мог быть съеден (UIPI/права администратора/
+        # оверлей Steam): сверяемся с физическим состоянием клавиши и сбрасываем залипший kb_down
+        if self.backend == "keyboard" and self.btn_vk is not None and (self.kb_down or self.down):
+            try:
+                if not (ctypes.windll.user32.GetAsyncKeyState(self.btn_vk) & 0x8000):
+                    self.kb_down = False
+                    if self.down:
+                        log("тангента: отпускание потерялось (права/оверлей) — сброс по GetAsyncKeyState")
+                        self._release()
+            except Exception:
+                pass
         if not self.ok:
             return
         try:
             if self.backend in ("keyboard", "mouse"):
-                return                        # the pynput listener presses/releases on its own thread
+                return                        # слушатель pynput только ставит заявки в очередь (разобраны выше)
             if self.backend == "winmm":
                 if self.jid is None:
                     if time.monotonic() >= self._next_scan:
@@ -872,11 +1164,14 @@ def foreign_type(lang, wav):
     global _FOREIGN_T
     if _FOREIGN_T is None:
         _FOREIGN_T = {}
-        for lg, lines in (load_phrases()["reactions"].get("foreign") or {}).items():
-            if isinstance(lines, list):
-                for i, e in enumerate(lines, 1):
-                    if isinstance(e, dict):
-                        _FOREIGN_T[(lg, i)] = e.get("t")
+        try:                       # 29.11 (аудит A.3): битый файл фраз не должен ронять главный цикл
+            for lg, lines in ((load_phrases().get("reactions") or {}).get("foreign") or {}).items():
+                if isinstance(lines, list):
+                    for i, e in enumerate(lines, 1):
+                        if isinstance(e, dict):
+                            _FOREIGN_T[(lg, i)] = e.get("t")
+        except (OSError, ValueError) as e:
+            log(f"файл фраз не прочитался ({e!r})", ch="ОШИБКА")
     n = Path(wav).stem
     return _FOREIGN_T.get((lang, int(n))) if str(n).isdigit() else None
 BUH_KIND = {"speeding": "speeding", "speeding_camera": "speeding", "red_signal": "red_signal", "crash": "crash",
@@ -938,7 +1233,7 @@ def foreign_valve_tick(fv, cfg, now, game_min, rng):
     fv["prev_s"] = now
     if dnow <= 0 and not fv["force"]:
         return 0.0, False
-    rate = float(cfg.get("foreign_per_hour", 9.0))    # проезжих за РЕАЛЬНЫЙ час
+    rate = float(cfg.get("foreign_per_hour", 9.0)) * float(cfg.get("air_foreign_factor", 1.0))   # проезжих за РЕАЛЬНЫЙ час; air_* — уровень «Эфир», без ключа — как раньше
     hour = None if game_min is None else (game_min % 1440) / 60.0   # 25.11: None = день (без ночного понижения)
     if hour is not None and (hour >= 23.0 or hour < 5.0):
         rate *= float(cfg.get("foreign_night_factor", 0.85))   # 25.11: ночной множитель — см. DEFAULT_CFG
@@ -1049,8 +1344,9 @@ class Deck:
         self.left_at = {}        # actor -> monotonic: ушёл из зоны (11.11, 3.2: окно «ещё слышит», 120 с)
 
     def _save(self):
+        import json_store
         try:
-            STATE_FILE.write_text(json.dumps(self.st, ensure_ascii=False, indent=1), encoding="utf-8")
+            json_store.save_json(STATE_FILE, self.st, log=log, indent=1)   # 29.11 (аудит A.3): атомарно + .bak
         except OSError as e:
             log(f"не сохранил колоду: {e}")
 
@@ -1231,21 +1527,18 @@ CARE_LAST = [0.0]              # monotonic последней постановк
 
 
 def quest_st_load():
-    try:
-        return json.loads(QUEST_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    import json_store
+    st = json_store.load_json(QUEST_FILE, log=log)         # 29.11 (аудит A.3): терпимое чтение, откат к .bak
+    return st if isinstance(st, dict) else {}
 
 
 def quest_st_save():
     """Сливает наши ключи (errand/errand_asked_day/care_day) в quest_state.json, не трогая прогресс арок."""
-    try:
-        st = json.loads(QUEST_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        st = {}
+    import json_store
+    st = quest_st_load()
     st.update({k: v for k, v in QUEST_ST.items() if k in ("errand", "errand_asked_day", "care_day")})
     try:
-        QUEST_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
+        json_store.save_json(QUEST_FILE, st, log=log, indent=1)
     except OSError as e:
         log(f"не сохранил quest_state: {e!r}")
 LAST_OFFENDED = {}    # actor -> monotonic: кто обиделся — извинение маршрутизируется ему (1.33)
@@ -1274,20 +1567,17 @@ def relations():
 
 
 def quest_state():
-    try:
-        return json.loads(VITYOK_QUEST_STATE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    import json_store
+    st = json_store.load_json(VITYOK_QUEST_STATE, log=log)   # 29.11 (аудит A.3): терпимое чтение, откат к .bak
+    return st if isinstance(st, dict) else {}
 
 
 def quest_save(st):
-    try:                                  # 11.11: сливаем с прочими ключами («передай», «не спишь?»), не затираем
-        old = json.loads(VITYOK_QUEST_STATE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        old = {}
+    import json_store
+    old = quest_state()               # 11.11: сливаем с прочими ключами («передай», «не спишь?»), не затираем
     old.update(st)
     try:
-        VITYOK_QUEST_STATE.write_text(json.dumps(old, ensure_ascii=False, indent=1), encoding="utf-8")
+        json_store.save_json(VITYOK_QUEST_STATE, old, log=log, indent=1)
     except OSError:
         pass
 
@@ -1411,12 +1701,169 @@ def degrade(x, sr, d, f=None):
     y = x * max(0.3, 1.0 - 0.35 * k * f)
     noise = np.random.standard_normal(len(x)).astype(np.float32)
     noise = np.convolve(noise, np.ones(6, np.float32) / 6, mode="same")      # take the fizz off
+    if getattr(y, "ndim", 1) == 2:               # 29.11 (аудит B.9): стерео (гудок horn_buffer (N, 2)) —
+        noise = noise[:, None]                   # шум в оба канала, иначе ValueError на дальности > 6.6 км
     y = y + noise * (0.012 + 0.05 * k) * f
     for _ in range(int(k * 3 * f + random.random() * f)):
         n = int(random.uniform(0.08, 0.22) * sr)
         s = random.randint(0, max(0, len(y) - n))
         y[s:s + n] *= 0.15
     return np.clip(y, -1, 1).astype(np.float32)
+
+
+# 01.12 (стрим #20, Вариант А): живой лай Графа «вторым актёром» под реплики Веры. Накладывается
+# в Player.file() ДО degrade() — деградирует по дистанции вместе с голосом Веры, но уже
+# сатурацией/нормализацией прижат к рации, поэтому компрессор сухой речи его не давит.
+_GRAF_BARK_FX = [None]      # кэш дублей лая из audio/fx: [(stem, моно float32, sr)]
+_GRAF_BARK_SET = [None]     # кэш rel-путей без расширения с "cab": ["bark"] (лай 100%)
+_GRAF_BARK_PREV = [None]    # прошлый дубль — два раза подряд один и тот же не берём
+_GRAF_BARK_CD = [None]      # monotonic последнего СЛУЧАЙНОГО лая (кулдаун 45 с; явные не трогают)
+
+
+def _graf_bark_takes():
+    """Дубли лая Графа (graf_bark_1..6) из audio/fx: .wav/.ogg, дедуп по stem (snd_glob) —
+    работает и в исходниках, и в собранном exe. Кэш [(stem, моно float32, sr)]; нет FX — []."""
+    if _GRAF_BARK_FX[0] is None:
+        takes = []
+        try:
+            for f in snd_glob(FX, "graf_bark_*.wav"):
+                try:
+                    x, fsr = sf.read(f, dtype="float32")
+                    if x.ndim > 1:
+                        x = x.mean(axis=1)
+                    if len(x):
+                        takes.append((f.stem, x.astype(np.float32), int(fsr)))
+                except Exception:
+                    continue
+        except Exception:
+            takes = []
+        _GRAF_BARK_FX[0] = takes
+    return _GRAF_BARK_FX[0]
+
+
+def _graf_bark_explicit():
+    """Множество rel-путей без расширения («level3/vera/13», «reactions/graf/greet/07»…),
+    которым load_phrases() даёт "cab": ["bark"] — под них лай 100% и кулдаун не блокирует.
+    Собирается динамически из фраз (с оверлеем), поэтому .wav/.ogg без разницы."""
+    if _GRAF_BARK_SET[0] is None:
+        s = set()
+        try:
+            d = load_phrases()
+            for key, a in (d.get("actors") or {}).items():
+                for i, item in enumerate((a or {}).get("phrases") or [], 1):
+                    if isinstance(item, dict) and "bark" in (item.get("cab") or []):
+                        s.add(f"level3/{key}/{i:02d}")
+            for sid, lines in (d.get("scenes") or {}).items():      # 01.12: и сцены (scenes/gudok/02)
+                for i, ln in enumerate(lines or [], 1):
+                    if isinstance(ln, dict) and "bark" in (ln.get("cab") or []):
+                        s.add(f"scenes/{sid}/{i:02d}")
+            for grp, kinds in (d.get("reactions") or {}).items():
+                if str(grp).startswith("_") or not isinstance(kinds, dict):
+                    continue
+                for kind, lines in kinds.items():
+                    if str(kind).startswith("_"):
+                        continue
+                    if isinstance(lines, dict):      # вложенные пулы -> плоские <kind>__<target>
+                        pools = [(f"{kind}__{t}", sub) for t, sub in lines.items()]
+                    else:
+                        pools = [(kind, lines)]
+                    for name, pool in pools:
+                        if not isinstance(pool, list):
+                            continue
+                        for i, ln in enumerate(pool, 1):
+                            if isinstance(ln, dict) and "bark" in (ln.get("cab") or []):
+                                s.add(f"reactions/{grp}/{name}/{i:02d}")
+        except Exception:
+            s = set()
+        _GRAF_BARK_SET[0] = s
+    return _GRAF_BARK_SET[0]
+
+
+def _mix_graf_bark(data, sr, rel):
+    """Лай Графа вторым актёром под реплику Веры (гейт actor == "vera" и не replay — в
+    Player.file). 100% — реплики с "cab": ["bark"]; прочие длительностью >= 2.2 с — 25%
+    с кулдауном 45 с между случайными лаями. Под голосом самого Графа (reactions/graf/voice/*)
+    лай уже вклеен до речи — не дублируем. 01.12 (стрим #20): статичная посадка «на лежанке
+    позади кресла» — off-mic полоса 320..2200 Гц, мягкая сатурация, отражения кабины (как
+    cab_bed.radio_chain), единая дистанция на всех дублях: активный RMS лая = активный RMS
+    голоса x -6 дБ (потолок пика 0.34, без пиковой нормализации), фиксированный старт на
+    щелчок тангенты (0.28 с; у короткой реплики — от конца с подрезом хвоста); пик смеси
+    <= 0.88. Любой сбой — отдаём звук как был."""
+    try:
+        rel = rel or ""
+        if "graf/voice/" in f"/{rel}":
+            return data
+        explicit = rel in _graf_bark_explicit()
+        if not explicit:
+            if len(data) < 2.2 * sr:
+                return data
+            now = time.monotonic()
+            if _GRAF_BARK_CD[0] is not None and now - _GRAF_BARK_CD[0] < 45.0:
+                return data
+            if random.random() >= 0.25:
+                return data
+        takes = _graf_bark_takes()
+        if not takes:
+            return data
+        pool = [t for t in takes if t[0] != _GRAF_BARK_PREV[0]] or takes
+        take_name, bark, bsr = pool[random.randrange(len(pool))]
+        _GRAF_BARK_PREV[0] = take_name
+        if bsr != sr:
+            from scipy.signal import resample_poly
+            bark = resample_poly(bark, int(sr), int(bsr)).astype(np.float32)
+        from scipy.signal import butter, sosfilt
+        # статичная посадка «на лежанке позади кресла»: узкая off-mic полоса + сатуратор + отражения кабины
+        b = sosfilt(butter(3, [320, 2200], btype="bandpass", fs=sr, output="sos"), bark)
+        b = (np.tanh(b * 1.4) / np.tanh(1.4)).astype(np.float32)     # мягкий сатуратор «под рацию»
+        orig = b.copy()
+        d13, d29 = int(0.013 * sr), int(0.029 * sr)                  # отражения кабины (как cab_bed.radio_chain)
+        if len(b) > d29:
+            b[d13:] += 0.22 * orig[:-d13]
+            b[d29:] += 0.13 * orig[:-d29]
+        b = b.astype(np.float32)
+        mono = data if getattr(data, "ndim", 1) == 1 else data.mean(axis=1)
+
+        def _active_rms(x):                      # RMS по активным сэмплам (порог 5% от пика)
+            act = x[np.abs(x) > 0.05 * np.max(np.abs(x))]
+            return float(np.sqrt(np.mean(act.astype(np.float64) ** 2))) if len(act) \
+                else float(np.sqrt(np.mean(x.astype(np.float64) ** 2)))
+
+        b_rms, b_peak = _active_rms(b), float(np.max(np.abs(b)))
+        if b_rms <= 0 or b_peak <= 0:
+            return data
+        # единая дистанция на всех дублях: активный RMS лая = активный RMS голоса x -6 дБ,
+        # потолок пика 0.34 — все graf_bark_1..6 звучат на строго одной громкости в кабине
+        gain = _active_rms(mono) * 10 ** (-6.0 / 20) / b_rms
+        b = (b * min(gain, 0.34 / b_peak)).astype(np.float32)
+        if len(data) < len(b) + int(0.3 * sr):       # реплика короче лая с полями: лай подрезаем
+            b = b[:max(0, len(data) - int(0.15 * sr))]
+            if len(b) < int(0.3 * sr):
+                return data
+        f = int(0.015 * sr)                          # фейды 15 мс по краям (и у подрезанного хвоста)
+        if len(b) > 2 * f:
+            b = b.copy()
+            b[:f] *= np.linspace(0.0, 1.0, f, dtype=np.float32)
+            b[-f:] *= np.linspace(1.0, 0.0, f, dtype=np.float32)
+        n_b = len(b)
+        # фиксированная статичная позиция: старт ровно на щелчок тангенты, без скользящего окна
+        start = int(0.28 * sr)
+        if len(data) < start + n_b + int(0.15 * sr):
+            start = max(0, len(data) - n_b - int(0.10 * sr))
+        mixed = np.array(data, dtype=np.float32, copy=True)
+        if mixed.ndim == 2:
+            mixed[start:start + n_b, :] += b[:, None]
+        else:
+            mixed[start:start + n_b] += b
+        peak = float(np.max(np.abs(mixed)))
+        if peak > 0.88:                              # защита от клиппинга
+            mixed *= 0.88 / peak
+        if not explicit:
+            _GRAF_BARK_CD[0] = time.monotonic()
+        log(f"  граф: лай ({take_name})")
+        return mixed.astype(np.float32)
+    except Exception as e:
+        log(f"граф: лай не наложился: {e!r}", ch="тех")
+        return data
 
 
 def _voice_end_s(data, sr):
@@ -1469,31 +1916,43 @@ class Player:
         self.said_n = 0          # every new line gets its number (repeats are counted per line)
         self.last_said = None    # actor who started a line last
 
-    def idle(self, sec):
-        """Wait, keep reading the wheel. False if the game stopped 'driving' meanwhile."""
+    def idle(self, sec, allow_engine_off=False):
+        """Wait, keep reading the wheel. False if the game stopped 'driving' meanwhile.
+        allow_engine_off=True (29.11, аудит B.5): стоянка с заглушенным мотором — не помеха
+        (фоновые очереди главного цикла играют и при engine_off)."""
         t0 = time.monotonic()
         while time.monotonic() - t0 < sec:
             if self.ptt:
                 self.ptt.poll()
             time.sleep(0.02)
-            if self.game and self.game.state(self.cfg["require_engine_on"]) != "driving":
-                return False
+            if self.game:
+                _st = self.game.state(self.cfg["require_engine_on"])
+                if _st != "driving" and not (allow_engine_off and _st == "engine_off"):
+                    return False
         return True
 
-    def file(self, path, actor=None, replay=False):
+    def file(self, path, actor=None, replay=False, allow_engine_off=False):
         """'ok' | 'paused' | 'ptt' (you keyed up over it) | 'error'
-        replay=True: he repeats an old line ("повтори") - it is not remembered as a new one."""
+        replay=True: he repeats an old line ("повтори") - it is not remembered as a new one.
+        allow_engine_off=True (29.11, аудит B.5): фоновые очереди главного цикла играют и на
+        стоянке с заглушенным мотором — реплика не обрывается через 20 мс и не сгорает."""
         if self.ptt and self.ptt.down:
             return "ptt"
         vp = variant_of(path)
         if vp is None:                       # calls the player by a name we don't have in this variant
             return "error"
         path = vp
+        rel = _rel(path)                     # 29.11 (аудит B.22): один раз — voicedsp/оверлей/конвой/buh ниже
         dist = None
         if self.world and actor:
             dist = self.world.distance(actor)
         try:
             data, sr = sf.read(path, dtype="float32")
+            if len(data) == 0 or sr <= 0:    # 29.11 (аудит A.19): пустой/битый файл — пропуск, не краш
+                log(f"пустой/битый звук пропущен: {Path(path).name}")
+                return "error"
+            if actor == "vera" and not replay:
+                data = _mix_graf_bark(data, sr, rel)     # 01.12 (стрим #20, Вариант А): лай Графа «вторым актёром» — до degrade(), деградирует вместе с Верой
             if self.world and actor:
                 data = degrade(data, sr, dist, far_static_floor(dist))
             elif self.guest_dist is not None and actor:
@@ -1504,17 +1963,9 @@ class Player:
                 data = data * STATIC_NOW["k"] ** 0.5     # half the static = a bit quieter clicks, not silent
             # 22.11: DSP-модуль голосов проезжих (voicedsp, ТЗ Дмитрия): только пулы проезжих,
             # только под пилотом voicedsp_pilot (дефолт выкл). Наши актёры через модуль НЕ проходят.
-            rel0 = _rel(path)
-            if voicedsp.wants(rel0, self.cfg):
-                data = voicedsp.process(data, sr, rel0)
+            if voicedsp.wants(rel, self.cfg):
+                data = voicedsp.process(data, sr, rel)
             vol = 0.0 if TRAY_STATE.get("muted") else float(self.cfg["volume"])     # «Тишина в эфире» (tray)
-            sd.play(data * vol, sr, device=self.cfg["device"])
-            if OVERLAY:                       # stream overlay: subtitles of what is said (overlay.py)
-                OVERLAY.said(_rel(path), actor, len(data) / sr)
-            import convoy                        # онлайн-конвой: вторая рация слышит ту же реплику
-            rel = _rel(path)
-            if rel:
-                convoy.host_send_play(rel, actor, dist)
             # 25.11 (cab_bed_pilot): непрерывный фон за говорящим — узкий вызов, никогда не роняет эфир
             # 26.11 (стрим #17, 21:23 — «в эфир вылетают обрывки, не понимаю, кто это»): гейт беда
             # открывался и под FX без говорящего (enter_*-треск при въезде в зону, phone_ping бухгалтерии)
@@ -1524,14 +1975,41 @@ class Player:
             # («cab_bed: switch foreign», реплика обрезана на стриме) — buh из гейта убран: телефон
             # бухгалтерии гейт не открывает (счётчик voices ниже buh считает по-прежнему).
             _nm = Path(path).name
-            if (self.cfg or {}).get("cab_bed_pilot") and \
-                    (actor or _nm in ("_foreign.wav", "_murmur.wav")):
+            _wants_bed = bool((self.cfg or {}).get("cab_bed_pilot")) and \
+                (bool(actor) or _nm in ("_foreign.wav", "_murmur.wav"))
+            _bed_opened = False
+            if _wants_bed:
                 try:
                     import cab_bed
                     if not cab_bed._wd_started:
                         cab_bed.init(self, load_phrases().get("actors") or {})
                         cab_bed.start_watchdog()
-                    cab_bed.line(actor, _voice_end_s(data, sr))
+                    # 01.12 (стрим #21, заметка #3): прогрев магнитолы ДО sd.play — чтение трека + radio_chain
+                    # (~1–2 с) раньше шли внутри line() ПОСЛЕ старта реплики: закрытие гейта съезжало за конец
+                    # голоса и музыка играла дольше тангенты (у Профессора — 10.4 с хвоста вместо голоса)
+                    cab_bed.prepare(actor)
+                except Exception as e:
+                    log(f"cab_bed: {e!r}")
+            try:
+                t0 = time.monotonic()      # 01.12: опора гейта беда — момент реального старта реплики
+                sd.play(data * vol, sr, device=self.cfg["device"])
+            except Exception:
+                # 29.11 (аудит A.8): устройство из конфига отключено/занято — одна попытка с device=None
+                if not self.cfg.get("device"):
+                    raise
+                log(f"устройство вывода «{self.cfg['device']}» не отвечает — пробую устройство по умолчанию")
+                t0 = time.monotonic()
+                sd.play(data * vol, sr)
+            if OVERLAY:                       # stream overlay: subtitles of what is said (overlay.py)
+                OVERLAY.said(rel, actor, len(data) / sr)
+            import convoy                        # онлайн-конвой: вторая рация слышит ту же реплику
+            if rel:
+                convoy.host_send_play(rel, actor, dist)
+            if _wants_bed:
+                try:
+                    import cab_bed
+                    cab_bed.line(actor, _voice_end_s(data, sr), started_at=t0)
+                    _bed_opened = True
                 except Exception as e:
                     log(f"cab_bed: {e!r}")
         except Exception as e:  # missing file, busy/unplugged device: skip, keep the radio alive
@@ -1543,11 +2021,13 @@ class Player:
             self.said[actor] = (path, self.said_n)    # even if you cut him off: "повтори" gets it whole
             self.last_said = actor
         try:
-            t0, dur = time.monotonic(), len(data) / sr
+            dur = len(data) / sr            # 01.12: ждём от того же t0, что и sd.play выше (гейт беда — от него)
             while time.monotonic() - t0 < dur + 0.1:
                 if self.ptt:
                     self.ptt.poll()
-                    if self.ptt.down:            # poll() already stopped the channel and beeped
+                    if self.ptt.down:            # poll() уже оборвал эфир и пропикал
+                        # 29.11 (аудит B.10): гонка pynput/poll — без stop() реплика доигрывала поверх тангенты
+                        sd.stop()
                         convoy.host_send_stop()      # онлайн-конвой: реплика оборвана — у гостя тоже
                         if (self.cfg or {}).get("cab_bed_pilot"):
                             try:
@@ -1557,26 +2037,38 @@ class Player:
                                 pass
                         return "ptt"
                 time.sleep(0.02)
-                if self.game and self.game.state(self.cfg["require_engine_on"]) != "driving":
-                    sd.stop()
-                    convoy.host_send_stop()
-                    if (self.cfg or {}).get("cab_bed_pilot"):
-                        try:
-                            import cab_bed
-                            cab_bed.cut()            # пауза игры — гейт беда закрыть
-                        except Exception:
-                            pass
-                    return "paused"
+                if self.game:
+                    _st = self.game.state(self.cfg["require_engine_on"])
+                    # 29.11 (аудит B.5): allow_engine_off — стоянка с заглушенным мотором не обрывает
+                    # фоновые реплики (пауза/меню/выход игры глушат по-прежнему)
+                    if _st != "driving" and not (allow_engine_off and _st == "engine_off"):
+                        sd.stop()
+                        convoy.host_send_stop()
+                        if (self.cfg or {}).get("cab_bed_pilot"):
+                            try:
+                                import cab_bed
+                                cab_bed.cut()            # пауза игры — гейт беда закрыть
+                            except Exception:
+                                pass
+                        return "paused"
             if actor:
                 self.spoke.add(actor)
                 self.spoke_at[actor] = time.monotonic()
-            if actor or Path(path).name in ("_foreign.wav", "_murmur.wav") or "buh" in str(path):
+            # 29.11 (аудит A.19): «buh» — строго по _rel (папка установки/профиля с «buh» в имени
+            # больше не делает КАЖДЫЙ звук «голосом»); _rel посчитан выше один раз (B.22)
+            if actor or Path(path).name in ("_foreign.wav", "_murmur.wav") or (rel and "/buh/" in f"/{rel}"):
                 self.voices += 1
             for grp in _contra_groups():          # шутка сыграна — вариации с другими числами молчат
                 if str(path) in grp:
                     _CONTRA_BLOCKED.update(grp)
             return "ok"
         finally:
+            if _bed_opened:    # 01.12 (стрим #21, заметка #3): штатный выход — гейт беда закрыть гарантированно
+                try:
+                    import cab_bed
+                    cab_bed.cut()
+                except Exception:
+                    pass
             self.playing = False
             if actor:
                 self.last_speaker, self.last_t = actor, time.monotonic()
@@ -1587,7 +2079,14 @@ class Player:
         он не из рации. Громкость по конфигу, «Тишина в эфире» вежливо глушит и его; ПТТ/пауза прерывают."""
         try:
             vol = 0.0 if TRAY_STATE.get("muted") else float(self.cfg["volume"])
-            sd.play(np.asarray(data, dtype=np.float32) * vol, sr, device=self.cfg["device"])
+            try:
+                sd.play(np.asarray(data, dtype=np.float32) * vol, sr, device=self.cfg["device"])
+            except Exception:
+                # 29.11 (аудит A.8): устройство из конфига не отвечает — одна попытка с device=None
+                if not self.cfg.get("device"):
+                    raise
+                log(f"устройство вывода «{self.cfg['device']}» не отвечает — пробую устройство по умолчанию")
+                sd.play(np.asarray(data, dtype=np.float32) * vol, sr)
         except Exception as e:  # busy/unplugged device: skip, keep the radio alive
             log(f"не смог проиграть звук с дороги: {e}")
             return "error"
@@ -1598,6 +2097,7 @@ class Player:
                 if self.ptt:
                     self.ptt.poll()
                     if self.ptt.down:
+                        sd.stop()        # 29.11 (аудит B.10): как в file() — гарантированно глушим звук
                         return "ptt"
                 time.sleep(0.02)
                 if self.game and self.game.state(self.cfg["require_engine_on"]) != "driving":
@@ -1610,7 +2110,11 @@ class Player:
     def item(self, name):
         if name.startswith("scene/"):
             d = SCENES / name.split("/", 1)[1]
-            meta = json.loads((d / "scene.json").read_text(encoding="utf-8"))
+            try:
+                meta = json.loads((d / "scene.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:      # 29.11 (аудит A.19): битый scene.json — пропуск сцены, не краш
+                log(f"сцена {name}: scene.json не прочитался ({e!r}) — пропуск")
+                return "error"
             for i, (actor, pause) in enumerate(zip(meta["actors"], meta["pauses"]), 1):
                 if i > 1 and not self.idle(pause):
                     return "paused"
@@ -1624,6 +2128,55 @@ class Player:
 
 
 PLAYER = Player()
+
+
+def _short_path(p):
+    """WinAPI GetShortPathNameW -> короткий 8.3 путь (ASCII) или None (отключён/нет/не ASCII)."""
+    try:
+        k32 = ctypes.windll.kernel32
+        n = k32.GetShortPathNameW(str(p), None, 0)
+        if not n:
+            return None
+        buf = ctypes.create_unicode_buffer(n)
+        if not k32.GetShortPathNameW(str(p), buf, n):
+            return None
+        s = buf.value
+        return s if s and s.isascii() else None
+    except Exception:
+        return None
+
+
+def _native_model_path(name):
+    """Путь к локальной модели для нативных C++ движков (ctranslate2 в faster-whisper).
+    29.11 (аудит B.12): полный путь с кириллицей (%LOCALAPPDATA% с русским именем пользователя)
+    часть сборок C++ не открывает. Когда cwd совпадает с ROOT (launcher.py выставляет os.chdir(ROOT)),
+    модель внутри ROOT отдаём ОТНОСИТЕЛЬНЫМ путём; иначе — короткий 8.3 путь (GetShortPathNameW),
+    если он есть. Не путь (имя модели HuggingFace) — без изменений."""
+    try:
+        p = Path(str(name))
+        if not p.is_absolute():
+            return str(name)
+        try:
+            rel = p.relative_to(ROOT)
+            if Path.cwd() == ROOT:               # относительный путь валиден только из cwd == ROOT
+                return rel.as_posix()
+        except ValueError:
+            pass
+        short = _short_path(p)
+        if short:
+            return short
+    except Exception:
+        pass
+    return str(name)
+
+
+def _whisper_load(name):
+    """Загрузка faster-whisper. 29.11 (аудит A.6): в frozen-сборке сеть запрещена — модель берётся
+    только из локальной папки (иначе была бы попытка скачать с HuggingFace).
+    29.11 (аудит B.12): путь — через _native_model_path (кириллица в %LOCALAPPDATA%)."""
+    from faster_whisper import WhisperModel
+    kw = {"local_files_only": True} if getattr(sys, "frozen", False) else {}
+    return WhisperModel(_native_model_path(name), device="cpu", compute_type="int8", cpu_threads=4, **kw)
 
 
 # ---------------------------------------------------------------- the player's voice (local, no network)
@@ -1645,13 +2198,21 @@ class Ears:
         n_all = n_lat + n_cyr
         return bool(n_all) and (n_lat >= 0.5 * n_all or n_cyr == 0)
 
+    MAX_REC_S = 30           # 29.11 (аудит A.7): длиннее не пишем — зависший PTT не съест RAM
+    STALE_S = 300            # 29.11 (аудит A.7): результаты/языки старше 5 минут выбрасываем
+
     def __init__(self, cfg):
         import collections
         import queue
         import threading
         self.ok, self.model, self.recording = False, None, False
+        self._lock = threading.Lock()    # 29.11 (аудит A.7): pre/buf/recording/sr — callback аудио-потока vs start/stop/open
+        self._open_lock = threading.RLock()   # 29.11 (аудит, гонка mic_set vs watchdog): open()/смена cfg["mic"]["device"]
+                                              # — атомарно; RLock: reopen_from_cfg читает cfg под ним и зовёт open()
+        self._rec_t0 = 0.0               # monotonic начала записи (для лимита длины)
         self.buf, self.pre = [], collections.deque(maxlen=8)     # ~0.4 s of 50 ms blocks before the press
         self.jobs, self.results = queue.Queue(), {}
+        self.langs = {}                  # 29.11 (аудит A.7): job -> язык — атрибут ЭКЗЕМПЛЯРА (был атрибутом класса!)
         self.stream, self.dev_name, self.sr = None, "", 48000
         self.last_info = "ещё не нажимали"      # shown in the tray menu: what the radio heard last time
         self.on_silent = None                    # callback: pressed, but the microphone gave silence
@@ -1670,6 +2231,17 @@ class Ears:
 
     def open(self, want):
         """(Re)open the microphone: by name from config / tray menu, else mic.pick (skips virtual ones)."""
+        with self._open_lock:
+            return self._open_locked(want)
+
+    def reopen_from_cfg(self, cfg):
+        """29.11 (аудит, гонка mic_set vs next_ears_watch): переоткрытие по устройству из конфига —
+        чтение cfg и open() АТОМАРНО под _open_lock: иначе watchdog успевал прочитать СТАРОЕ имя
+        устройства и откатывал выбор пользователя из трея."""
+        with self._open_lock:
+            return self._open_locked((cfg.get("mic") or {}).get("device", ""))
+
+    def _open_locked(self, want):
         import mic
         dev, name, why = mic.pick(sd, want)
         if dev is None:
@@ -1684,7 +2256,12 @@ class Ears:
                 old.close()
             except Exception:
                 pass
-        sr = int(sd.query_devices(dev)["default_samplerate"])
+        try:
+            sr = int(sd.query_devices(dev)["default_samplerate"])
+        except Exception as e:                   # 29.11 (аудит A.8): устройство пропало между pick и опросом
+            log(f"микрофон «{name}» не опрашивается: {e!r}")
+            self.dev_name = f"{name} — не опрашивается"
+            return False
         try:
             # 50 ms blocks: 20 callbacks a second instead of 100 (0.8 % of a core instead of 2.2 %)
             st = sd.InputStream(device=dev, channels=1, samplerate=sr, blocksize=sr // 20,
@@ -1694,8 +2271,9 @@ class Ears:
             log(f"микрофон «{name}» не открылся: {e!r}")
             self.dev_name = f"{name} — не открылся"
             return False
-        self.sr, self.stream, self.dev_name = sr, st, name
-        self.pre.clear()
+        with self._lock:
+            self.sr, self.stream, self.dev_name = sr, st, name
+            self.pre.clear()
         log(f"микрофон: {name} ({sr} Гц) — {why}")
         blocked = mic.privacy_blocked()
         if blocked:
@@ -1704,26 +2282,49 @@ class Ears:
 
     def _cb(self, indata, frames, t, status):
         block = indata[:, 0].copy()
-        if self.recording:
-            self.buf.append(block)
-        else:
-            self.pre.append(block)
+        with self._lock:
+            if self.recording:
+                # 29.11 (аудит A.7): лимит длины записи — зависшая тангента не раздувает buf
+                if time.monotonic() - self._rec_t0 < self.MAX_REC_S:
+                    self.buf.append(block)
+            else:
+                self.pre.append(block)
 
     def start(self):
         if self.ok:
-            self.buf = list(self.pre)
-            self.recording = True
+            with self._lock:                 # 29.11 (аудит A.7): deque mutated during iteration больше невозможен
+                self.buf = list(self.pre)
+                self.recording = True
+                self._rec_t0 = time.monotonic()
             self.want_model.set()        # the model loads (~1.7 s) while you speak
 
     def stop(self):
-        """-> job id (or None). Recognition runs in the background thread."""
-        if not self.ok or not self.recording:
+        """-> job id (or None). Recognition runs in the background thread.
+        29.11 (аудит A.7): клик короче CLICK_S в ASR не идёт (не грузим whisper на холостые нажатия)."""
+        if not self.ok:
             return None
-        self.recording = False
-        audio = np.concatenate(self.buf) if self.buf else np.zeros(1, np.float32)
+        with self._lock:
+            if not self.recording:
+                return None
+            self.recording = False
+            dur = time.monotonic() - self._rec_t0
+            audio = np.concatenate(self.buf) if self.buf else np.zeros(1, np.float32)
+            sr = self.sr
+        if dur < Operator.CLICK_S:
+            return None
+        self._sweep()                    # протухшие ключи — перед постановкой новой задачи
         job = time.monotonic()
-        self.jobs.put((job, audio))
+        self.jobs.put((job, audio, sr))
         return job
+
+    def _sweep(self):
+        """29.11 (аудит A.7): выкидывает протухшие ключи results/langs (таймауты STT, отмены, перезаписи
+        нажатий) — раньше копились весь сеанс. job = monotonic момента отпускания."""
+        now = time.monotonic()
+        for store in (self.results, self.langs):
+            for k in tuple(store):
+                if now - float(k) > self.STALE_S:
+                    del store[k]
 
     IDLE_UNLOAD_S = 240      # the model holds ~2.2 GB of commit: keep it only while you talk
 
@@ -1732,31 +2333,49 @@ class Ears:
         local = ROOT / "models" / f"whisper-{model_name}"      # shipped with the installer: no download
         if (local / "model.bin").exists():
             model_name = str(local)
+        self._whisper_name = model_name     # 24.11: для ленивой догрузки в _recognize (фолбэк под пилотом)
         try:
-            from faster_whisper import WhisperModel
             from scipy.signal import resample_poly
-            probe = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)   # check it loads at all
+            probe = _whisper_load(model_name)   # check it loads at all (в frozen — local_files_only, аудит A.6)
             log(f"распознавание речи готово (whisper {model_name}, грузится на нажатие тангенты)")
-            self._whisper_name = model_name     # 24.11: для ленивой догрузки в _recognize (фолбэк под пилотом)
         except Exception as e:
             log(f"распознавание речи не загрузилось: {e!r}")
-            self.ok = False
-            return
-        if self.gigaam_pilot:
-            self._bench(probe)      # базовая линия скорости STT в логе по дням; при провале бенча пилот выключается
+            # 29.11 (аудит A.6): whisper упал/отсутствует, но GigaAM жив — весь Ears не выключаем,
+            # остаёмся на GigaAM просто без whisper-фолбэка (иначе каждое нажатие падало бы в except)
+            if not self.gigaam_pilot:
+                self.ok = False
+                return
+            log("распознавание: gigaam_pilot — остаёмся на GigaAM (whisper-фолбэк недоступен)")
+            probe = None
+        if probe is not None:
+            if self.gigaam_pilot:
+                self._bench(probe)   # базовая линия скорости STT в логе по дням; при провале бенча пилот выключается
+            # 29.11 (аудит A.4): probe (WhisperModel ~0.5–2.2 ГБ) не держим в RAM весь сеанс. Удаляем
+            # во ВСЕХ случаях — раньше del/gc жили внутри `if gigaam_pilot`, и при gigaam_pilot=False
+            # probe висел в памяти _worker, пока в while True грузился второй WhisperModel
+            del probe
+            gc.collect()
         last_use = time.monotonic()
+        retry_at = 0.0               # 29.11: повтор whisper после сбоя загрузки — не чаще раза в минуту (лог без спама)
         while True:
             if self.want_model.is_set():
                 # 24.11: под пилотом whisper НЕ прегружаем на нажатие — он ленивый, только для фолбэка
                 if self.model is None and not self.gigaam_pilot:
-                    self.model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)
+                    try:
+                        self.model = _whisper_load(model_name)
+                    except Exception as e:
+                        if time.monotonic() >= retry_at:
+                            retry_at = time.monotonic() + 60.0
+                            log(f"распознавание: whisper не загрузился: {e!r}")
                 last_use = time.monotonic()
             self.want_model.clear()
             try:
-                job, audio = self.jobs.get(timeout=0.1)
-            except queue.Empty:
+                job, audio, sr = self.jobs.get(timeout=0.1)     # 29.11 (аудит A.7): sr снят в момент stop() —
+            except queue.Empty:                                 # open() меняет self.sr асинхронно относительно jobs
                 # 24.11: выгрузка по простою — общий механизм для whisper и GigaAM (не свой таймер)
-                if not self.recording and time.monotonic() - last_use > self.IDLE_UNLOAD_S:
+                with self._lock:
+                    rec = self.recording
+                if not rec and time.monotonic() - last_use > self.IDLE_UNLOAD_S:
                     if self.model is not None:
                         self.model = None        # frees the memory; next press loads it again
                     if self.gigaam_pilot:
@@ -1764,11 +2383,20 @@ class Ears:
                         asr_gigaam.unload()
                 continue
             if self.model is None and not self.gigaam_pilot:
-                self.model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=4)
+                try:
+                    self.model = _whisper_load(model_name)
+                except Exception as e:
+                    # 29.11 (аудит A.4): сбой загрузки не убивает поток _worker; нажатие честно получает пустой ответ
+                    if time.monotonic() >= retry_at:
+                        retry_at = time.monotonic() + 60.0
+                        log(f"распознавание: whisper не загрузился: {e!r}")
+                    self.results[job] = ""
+                    self._sweep()
+                    continue
             last_use = time.monotonic()
             text = ""
             try:
-                sf.write(ROOT / "last_ptt.wav", audio, self.sr)
+                sf.write(ROOT / "last_ptt.wav", audio, sr)
                 peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
                 rms = float(np.sqrt(np.mean(np.square(audio)))) if len(audio) else 0.0
                 db = 20 * np.log10(peak + 1e-9)
@@ -1779,12 +2407,12 @@ class Ears:
                     if db - 20 * np.log10(rms + 1e-9) < 10:
                         self.last_info = f"тишина ({db:.0f} дБ) — микрофон молчит"
                         log(f"  микрофон «{self.dev_name}» молчит — выберите другой в меню значка (Микрофон)")
-                        if self.on_silent and len(audio) >= 0.8 * self.sr:   # a short tap is silent anyway (Kirill 06.11)
+                        if self.on_silent and len(audio) >= 0.8 * sr:   # a short tap is silent anyway (Kirill 06.11)
                             self.on_silent(self.dev_name)
                     else:
                         self.last_info = f"тишина ({db:.0f} дБ) — микрофон живой, говорите громче/ближе"
                 if peak > 0.002:                            # the fifine is quiet (~-45 dB peaks): normalise
-                    y = resample_poly(audio / peak * 0.9, 16000, self.sr).astype(np.float32)
+                    y = resample_poly(audio / peak * 0.9, 16000, sr).astype(np.float32)
                     text, lang, _meta = self._recognize(y)
                     self.langs[job] = lang   # язык живёт в info, у Segment его нет (AttributeError 22.11); gigaam всегда ru
                     if any(h in text.lower() for h in self.HALLUCINATIONS):
@@ -1793,6 +2421,7 @@ class Ears:
             except Exception as e:
                 log(f"распознавание: {e!r}")
             self.results[job] = text
+            self._sweep()
 
     def _bench(self, probe_wm):
         """24.11 (gigaam_pilot): самопроверка при старте — эталонный клип через оба движка, строки
@@ -1847,7 +2476,13 @@ class Ears:
             import asr_gigaam
             import intents
             t0 = time.monotonic()
-            g_text = " ".join(asr_gigaam.heard_text(y, self.gigaam_dir).split())
+            try:
+                g_text = " ".join(asr_gigaam.heard_text(y, self.gigaam_dir).split())
+            except Exception as e:
+                # 29.11 (аудит B.12): ошибка ONNX-рантайма (нестандартно короткий клип и т.п.) —
+                # не пустой ответ игроку, а честный откат на whisper (g_text пуст -> why «пусто»)
+                g_text = ""
+                log(f"тангента (стт): гигаам не сработал ({e!r}) — фолбэк в whisper", ch="тангента")
             t_g = time.monotonic() - t0
             try:
                 g_intent, _ = intents.understand(g_text)
@@ -1870,8 +2505,12 @@ class Ears:
             meta["why"] = why
             log(f"тангента (стт): гигаам {t_g:.2f} с — фолбэк в whisper ({why}) «{g_text[:40]}»", ch="тангента")
         if self.model is None:                  # 24.11: ленивая загрузка whisper (под пилотом — только для фолбэка)
-            from faster_whisper import WhisperModel
-            self.model = WhisperModel(self._whisper_name, device="cpu", compute_type="int8", cpu_threads=4)
+            try:
+                self.model = _whisper_load(self._whisper_name)
+            except Exception as e:
+                # 29.11 (аудит A.4/A.6): фолбэк недоступен — не роняем поток, честный пустой ответ
+                log(f"распознавание: whisper-фолбэк не загрузился: {e!r}")
+                return "", "ru", meta
         segs, info = self.model.transcribe(y, beam_size=5, vad_filter=True,
                                            initial_prompt=self.PROMPT)   # 20.11: язык детектится сам
         segs = list(segs)                       # 21.11: transcribe отдаёт ГЕНЕРАТОР — segs[0] ниже
@@ -1879,8 +2518,6 @@ class Ears:
         if self.gigaam_pilot:
             log(f"тангента (стт): виспер-фолбэк «{text[:50]}»", ch="тангента")
         return text, info.language or "ru", meta
-
-    langs = {}            # job -> язык распознанной фразы (20.11, foreign_warm)
 
 
 def note_of(text):
@@ -2027,7 +2664,12 @@ class Operator:
                     words = text.lower().replace("?", " ").replace(",", " ").replace(".", " ").split()
                     if "пока" in words and 0 < words.index("пока") < len(words) - 1:
                         multi.remove("bye")
-                if multi[0] != intent:
+                # отбивка «по одному» — только при 2+ ВОПРОСАХ в реплике, а не при 2 интентах:
+                # «Сорок, привет, как дела» — один вопрос (стрим 14.11: отбивка на каждое приветствие с вопросом)
+                # 29.11 (экзамен-800 v4): q_count считаем ДО переупорядочивания — на первый сказанный
+                # интент переходим ТОЛЬКО при 2+ вопросах; при одном приоритетный intent от understand() стоит
+                q_count = text.count("?") or (1 if intents.is_question(text) else 0)
+                if q_count >= 2 and multi[0] != intent:
                     intent = multi[0]
                 if "musya" in multi and "handle" in multi:
                     # 22.11: «Борода, кто такая Муся?» — handle («кто такая») матчится раньше по позиции,
@@ -2037,9 +2679,6 @@ class Operator:
                     # 15.11 (стрим): «привет + вопрос» — отвечаем на вопрос, приветствие уже в самом ответе
                     # («Привет, Тень. Как дела?» -> greet, вопрос съеден; «Привет, кто в эфире?» -> greet, переклички нет)
                     intent = multi[1]
-                # отбивка «по одному» — только при 2+ ВОПРОСАХ в реплике, а не при 2 интентах:
-                # «Сорок, привет, как дела» — один вопрос (стрим 14.11: отбивка на каждое приветствие с вопросом)
-                q_count = text.count("?") or (1 if intents.is_question(text) else 0)
                 self.multi = q_count >= 2
                 log(f"тангента: вопросов несколько ({', '.join(multi)}) — отвечаю на первый: {intent}")
             # 17.11 (стрим #8): ОДНА пасхалка. Старый секретный интент «stream» из тайника при включённом
@@ -2084,7 +2723,20 @@ class Operator:
             intent = "praise"            # no own lines for support yet: they answer as to praise («спасибо, сынок»)
         group = "player"
         about = None
-        if who and self.deck.allowed is not None and who not in (self.deck.allowed | self.deck.allowed_far):
+        # 01.12 (стрим #21, заметка #1, 20:54:45): «А тебе чё, Галя суп не завернула?» — вопрос Михалычу
+        # (Галя — его жена), Совы в зоне нет. Голая «галя» из NAMES["sova"] переводила who на sova ->
+        # player/absent от Витька. Совы нет (не в зоне и не в 120-с окне left_at), других имён Совы
+        # («сова», «совушк», «сава», «галин», «ковтун») в фразе нет, а Михалыч в зоне и на связи — он и отвечает
+        if (who == "sova" and self.deck.allowed is not None
+                and "sova" not in (self.deck.allowed | self.deck.allowed_far)
+                and time.monotonic() - self.deck.left_at.get("sova", -1e9) >= 120
+                and re.search(r"(^| )галя( |$)", intents.norm(text or ""))
+                and not re.search(r"сова|совушк|сава|галин|ковтун", intents.norm(text or ""))
+                and "mihalych" in self.deck.allowed
+                and not self.deck.offline("mihalych")):
+            log("тангента: «Галя» при Михалыче в зоне (Совы нет) -> mihalych")
+            who = "mihalych"
+        if who and who != "buh" and self.deck.allowed is not None and who not in (self.deck.allowed | self.deck.allowed_far):
             if time.monotonic() - self.deck.left_at.get(who, -1e9) < 120:
                 # 11.11 (разбор стрима 3.2): уехал из зоны секунды назад — ещё слышит.
                 # Не «вопрос ПРО него»: он отвечает САМ через помехи (дальний), а не «не знаю» от постороннего
@@ -2099,12 +2751,20 @@ class Operator:
                 else:
                     about, who = who, None
         reply = False
-        if (not who and not about and heard and PLAYER.last_speaker and t_rel - PLAYER.last_t < 25
+        # 30.11 (стрим #20, «Показент.»): прощание/благодарность уехавшему — окно шире (45 с вместо 25)
+        # и льгота left_at < 120 с: «пока» через полминуты после отъезда Студента — это Студенту,
+        # а не ближнему (баг: bye уехавшему student ушло Ковбою, и тот подписался с эфира)
+        reply_win = 45 if intent in ("bye", "thanks") else 25
+        if (not who and not about and heard and PLAYER.last_speaker and t_rel - PLAYER.last_t < reply_win
                 and intent not in ("who", "repeat") and not (intent or "").startswith("graf_")):
             # 2026-11-06 (user): a driver has just finished, you answer right away without a name -> you are
             # talking to HIM (before, 40% of the time somebody else answered). Only if he is still in range.
             a = PLAYER.last_speaker
-            if not self.deck.offline(a) and (self.deck.allowed is None or a in self.deck.allowed):
+            near = self.deck.allowed is None or a in self.deck.allowed
+            if intent in ("bye", "thanks") and not near:
+                # уехал из зоны <120 с назад — ещё слышит прощание (3.2); ответит дальним через grace
+                near = time.monotonic() - self.deck.left_at.get(a, -1e9) < 120
+            if not self.deck.offline(a) and near:
                 who, reply = a, True
                 self.reply_attached = True   # 22.11: адресат приклеен, не распознан в тексте (экзамен-2)
         question = intents.is_question(text) if text else False
@@ -2563,6 +3223,12 @@ class Operator:
             log(f"повтори: {a} уже вне связи — тишина")
             return
         wav, n = PLAYER.said[a]
+        if "hooks" in Path(wav).parts:
+            # 29.11 (экзамен-800 v4): последняя реплика актёра — зацепка (reactions/hooks/<actor>).
+            # Повтор её же звучал бы как ВТОРАЯ зацепка за сессию (нарушение правила 5 стенда) —
+            # «повтори» сразу после зацепки честно молчит, как и третий подряд повтор
+            log(f"повтори: последнее у {a} — зацепка, не повторяем")
+            return
         done = self.repeats.get(n, 0)
         if done >= self.REPEAT_MAX:
             log(f"повтори: {a} уже повторял {done} раза — молчит")
@@ -2875,7 +3541,7 @@ class Operator:
         heard(wav)
         try:
             x, sr = sf.read(wav, dtype="float32")
-            tmp = ROOT / "_foreign.wav"
+            tmp = _tmp_wav("_foreign.wav")       # 29.11 (аудит A.11): %TEMP%\kanal15, не ROOT
             # 28.11 вечер (решение Шефа по разбору стрима #19): проезжих слышно ещё лучше —
             # дистанция degrade сужена до 0.25–0.5 (голос громче, помех и выпадений меньше)
             sf.write(tmp, degrade(x, sr, random.uniform(0.25, 0.5)), sr)
@@ -2884,7 +3550,7 @@ class Operator:
             return
         log(f"ответ: проезжий иностранец ({lang}) — не понял, но хорошей дороги")
         if OVERLAY:
-            OVERLAY.said(_rel(wav), actor)      # subtitle = Russian translation ("ru" in the phrases)
+            OVERLAY.said(_rel(wav), actor, len(x) / sr if sr else None)   # subtitle = Russian translation ("ru" in the phrases)
         PLAYER.file(tmp)
         FOREIGN_LAST[1] = time.monotonic()      # one more word to him is still his...
         FOREIGN_LAST[2] += 1                    # ...but after FOREIGN_MAX_REPLIES he is gone
@@ -2932,6 +3598,24 @@ class Operator:
             return self.rollcall()
         if kind == "repeat":
             return self.repeat(who)
+        if who == "buh":
+            # 29.11 (экзамен-800 v4): бухгалтерия — на офисной связи, вне зоны рации и BONDS:
+            # отвечает сама, минуя фильтр зоны deck.allowed/offline/BONDS/who_asks (см. _decide:
+            # who == "buh" не уходит в about/player/absent). Дружбу не копим, в эфир не вступает
+            pool = [x for x in reaction_pool(group, kind) if x[0] == "buh"]
+            if not pool:
+                # своей реплики нет: greet — из player/greet, остальное — честное «не подскажу» из player/dunno
+                pool = ([x for x in reaction_pool("player", "greet") if x[0] == "buh"] if kind == "greet"
+                        else [x for x in reaction_pool("player", "dunno") if x[0] == "buh"])
+            if pool:
+                actor, wav = random.choice(fresh_first(pool))
+                heard(wav)
+                log(f"ответ: бухгалтерия ({group}/{kind})")
+                PLAYER.file(wav, "buh")
+                self.on_air = True
+            else:
+                log(f"бухгалтерии ответить нечем ({group}/{kind} не озвучены)")
+            return
         if group == "intent" and kind == "truck":
             here = self.deck.allowed if self.deck.allowed is not None else None
             pool = [x for x in reaction_pool("intent", "truck") if here is None or x[0] in here]
@@ -2965,18 +3649,52 @@ class Operator:
             # вопросные слова без «?» вопросом не считаем, иначе честное предупреждение
             # «Полиция там, где я еду» получало противоречащий police_no (эпохи корпуса 22.11)
             if "?" not in (self.heard_text or ""):
-                return self._police_ack(who, prefer)
+                # 01.12 (стрим #21, 21:11:18): «Дорога ровная, а полосатых не видел» — ОТРИЦАНИЕ наличия
+                # полиции, не предупреждение: метку на народную карту не ставим, эфир просто подтверждает
+                # приём (player/ack). Многословные формы («не видел», «без полици») — стемами от границы
+                # слова (покрывают видела/ментов/полосатых); короткие («нет», «чисто») — только целым словом,
+                # иначе «неторопливо»/«чистоплюй» дали бы ложное отрицание. «Не гони, там полиция» отрицанием
+                # не считаем — предупреждение по-прежнему уходит на карту
+                _police_no = re.search(
+                    r"(^| )(не видел|не встречал|не заметил|не стоя|не было)"
+                    r"|(^| )(нет|нету|никого|чисто|пусто)( |$)"
+                    r"|(^| )(без полици|без мент|без гаи|без полосат|без дпс|без камер)",
+                    intents.norm(self.heard_text or ""))
+                if _police_no:
+                    log("народная карта: полиции нет (отрицание) — метку не ставим")
+                    group, kind = "player", "ack"
+                else:
+                    return self._police_ack(who, prefer)
+        if group == "intent" and kind == "police" and re.search(
+                r"было у тебя|в германи|в испани|в итали|во франци|в польш|в швейцар|в австри|в чехи"
+                r"|за превыш|за перегруз|на месте|сколько штраф|по закону|правила",
+                (self.heard_text or "").lower()):
+            # 29.11 (экзамен-800 v4): общий вопрос о правилах/странах/прошлом опыте — не «что впереди»:
+            # честный _honest здесь не катит, отвечает пул reactions/intent/police_rules
+            kind = "police_rules"
         if group == "intent" and kind in ("police", "weather", "road"):
-            pick = self._honest(kind, who)
-            if pick:
-                actor, wav = pick
-                log(f"ответ: {kind} по делу ({actor})")
-                if PLAYER.file(wav, actor) == "ok":
-                    bond_add(actor, 2 if who == actor else 1, kind)
-                    self.deck.on_air.add(actor)
-                    self.on_air = True
-                    self._maybe_cross(actor, group)
-                return
+            heard_l = (self.heard_text or "").lower()
+            general_weather = kind == "weather" and re.search(
+                r"зимой|зимн|снег|мороз|гололед|гололёд|град|туман|ураган|шторм|ветер|ветр|ливень"
+                r"|рассвет|ночь|ночн|альп|скандинав|норвег|швейцар|люблян|нант|обычно|бывает|переносишь|любишь",
+                heard_l)
+            ahead_now = kind != "road" or re.search(r"впереди|сейчас|там |сегодня|чисто|открыт|перекрыт", heard_l)
+            if general_weather or not ahead_now:
+                # 29.11 (экзамен-800 v4): речь про стихию/сезон/регион вообще (weather) или не про
+                # обстановку прямо впереди сейчас (road) — _honest «сейчас по делу» не вызываем:
+                # ниже отработает обычный пул reactions/intent/<kind>
+                pass
+            else:
+                pick = self._honest(kind, who)
+                if pick:
+                    actor, wav = pick
+                    log(f"ответ: {kind} по делу ({actor})")
+                    if PLAYER.file(wav, actor) == "ok":
+                        bond_add(actor, 2 if who == actor else 1, kind)
+                        self.deck.on_air.add(actor)
+                        self.on_air = True
+                        self._maybe_cross(actor, group)
+                    return
         # 1.33 (Игорь): перебил в эфире — если реплик interrupt нет, отвечают обычным «принял», а не тишиной
         if kind == "interrupt" and not reaction_pool("player", "interrupt"):
             kind = "ack"
@@ -3387,6 +4105,17 @@ STREAM_ON = [False]
 STREAM_TRAY_REQ = [None]  # 24.11: тумблер меню трея кладёт сюда желаемое состояние; применяет ГЛАВНЫЙ ЦИКЛ
                           # через op._stream_toggle(source="трей") — тред трея сам STREAM_ON не трогает (гонки)
 _STREAM_TRAY_LOCK = threading.Lock()   # честный тумблер: клик инвертирует неприменённую заявку атомарно
+# 29.11 (аудит B.2): оверлей — по той же схеме: тумблер трея ставит заявку, состояние OVERLAY меняет ГЛАВНЫЙ ЦИКЛ
+# через overlay_set (тред pystray в гонке с чтением OVERLAY главным циклом больше не участвует)
+OVERLAY_TRAY_REQ = [None]
+_OVERLAY_TRAY_LOCK = threading.Lock()
+
+
+def overlay_tray_toggle():
+    """Тумблер оверлея меню значка (29.11): честный тумблер — клик инвертирует последнее известное
+    состояние (неприменённую заявку или сам OVERLAY). Применяет главный цикл."""
+    with _OVERLAY_TRAY_LOCK:
+        OVERLAY_TRAY_REQ[0] = not (OVERLAY_TRAY_REQ[0] if OVERLAY_TRAY_REQ[0] is not None else bool(OVERLAY))
 
 
 def stream_tray_toggle():
@@ -3398,6 +4127,11 @@ def stream_tray_toggle():
 STREAM_BANTER_COOL = {}   # actor -> monotonic: следующее обращение к стримеру не раньше этой метки (5-9 мин)
 STREAM_GAP_K = 0.55       # «эфир живее»: паузы болтовни короче (×0.55), пресет не меняем
 STREAM_NEWS_USED = set()  # 19.11 (stream_news_pilot): wav реплик stream_news, звучавших за сессию (каждая — раз)
+# 01.12 (стрим #21, заметка #2): speeding/escalation/delivery звучали дважды за 41 мин — общий RECENT(maxlen=20)
+# вытесняет buh за минуты. Сессионный безповторный цикл по КАЖДОМУ kind: BUH_USED — звучавшие wav,
+# BUH_LAST — последняя wav kind (после сброса цикла её не повторяем первой). stream_news — по-прежнему STREAM_NEWS_USED
+BUH_USED = {}   # kind -> set[str] wav голосовых бухгалтерии, звучавших за сессию
+BUH_LAST = {}   # kind -> str последняя wav kind (стык цикла — не дублировать её первой)
 
 
 # ---------------- 22.11: пакет «арки вперёд» (drafts_arcs_forward_2026-11-22.md, одобрено Дмитрием) ----------------
@@ -3442,9 +4176,11 @@ def _arcs_save(world):
         log(f"арки: не сохранилось состояние: {e!r}")
 
 
-def _pool_say(group, kind, idx=None, actor=None):
+def _pool_say(group, kind, idx=None, actor=None, allow_engine_off=False):
     """Одна реплика из пула arcs-пакета по индексу (без индекса — случайная, подходящего актёра).
-    True — прозвучала («ok»)."""
+    True — прозвучала («ok»). allow_engine_off (29.11, аудит B.5) — только из фоновых тиков
+    главного цикла (arcs_tick): kwarg в Player.file передаём лишь когда флаг поднят, чтобы
+    стенд (RecPlayer в sim_drive.py) со старой сигнатурой не ломался."""
     pool = reaction_pool(group, kind)
     if idx is not None:
         pool = [pool[idx]] if idx < len(pool) else []
@@ -3453,13 +4189,16 @@ def _pool_say(group, kind, idx=None, actor=None):
     if not pool:
         return False
     a, wav = random.choice(pool)
+    if allow_engine_off:
+        return PLAYER.file(wav, a, allow_engine_off=True) == "ok"
     return PLAYER.file(wav, a) == "ok"
 
 
 def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
     """22.11: один проход фоновой механики пакета «арки вперёд» из главного цикла (в стенд не входит —
     как и прочая болтовня из main(); answer()-часть проверяется сценариями, это — мок-тестом).
-    Возвращает next_at."""
+    Возвращает next_at. 29.11 (аудит B.5): все реплики — с allow_engine_off=True, тик играет и на
+    стоянке с заглушенным мотором (st == "engine_off"), не обрываясь через 20 мс."""
     if not (cfg.get("arcs_pilot") and world and st in ("driving", "engine_off") and not hush):
         return next_at
     now_ = time.monotonic()
@@ -3470,7 +4209,7 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
         if now_ >= t0:
             if a_ in (deck.allowed or ()) and not deck.offline(a_):
                 KOFE_Q.pop(0)
-                if _pool_say("quest", kind, idx=idx):
+                if _pool_say("quest", kind, idx=idx, allow_engine_off=True):   # 29.11 (аудит B.5)
                     deck.on_air.add(a_)
                     log(f"арка кофе: {kind}[{idx + 1}] ({a_})")
                     next_at = max(next_at, driving_s + random.uniform(15, 30))
@@ -3484,7 +4223,8 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
             and not deck.offline("bahti")):
         pool = reaction_pool("quest", "kofe_hook")
         hook_i = int(arcs.setdefault("kofe", {}).get("hook_i", 0))
-        if pool and _pool_say("quest", "kofe_hook", idx=hook_i % len(pool), actor="bahti"):
+        if pool and _pool_say("quest", "kofe_hook", idx=hook_i % len(pool), actor="bahti",
+                              allow_engine_off=True):                          # 29.11 (аудит B.5)
             arcs["kofe"]["hook_i"] = hook_i + 1
             _arcs_save(world)
             deck.on_air.add("bahti")
@@ -3500,8 +4240,8 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
         pool = reaction_pool("quest", "kofe_after")
         here = [a for a in deck.allowed if not deck.offline(a)]
         pick = next((x for x in pool if x[0] in here), None)
-        if pick and PLAYER.idle(1.0):
-            if PLAYER.file(pick[1], pick[0]) == "ok":
+        if pick and PLAYER.idle(1.0, allow_engine_off=True):                 # 29.11 (аудит B.5)
+            if PLAYER.file(pick[1], pick[0], allow_engine_off=True) == "ok":
                 deck.on_air.add(pick[0])
                 kk["after_done"] = True
                 _arcs_save(world)
@@ -3522,7 +4262,7 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
                 b_["until"] = now_ + random.uniform(*BREAK_PHASE_S)
                 if (deck.allowed is not None and a_ in deck.allowed
                         and not deck.offline(a_) and not op.pending and not op.waiting
-                        and _pool_say("breakdown", a_, idx=b_["phase"])):
+                        and _pool_say("breakdown", a_, idx=b_["phase"], allow_engine_off=True)):  # 29.11 (B.5)
                     deck.on_air.add(a_)
                     log(f"поломка: {a_} фаза {b_['phase'] + 1}/4")
                     next_at = max(next_at, driving_s + random.uniform(10, 20))
@@ -3538,7 +4278,8 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
                         arcs_break[a_] = {"defect": defect}
                         _arcs_save(world)
                     BREAKDOWN[a_] = {"phase": 0, "until": now_ + random.uniform(*BREAK_PHASE_S)}
-                    if not op.pending and not op.waiting and _pool_say("breakdown", a_, idx=0):
+                    if not op.pending and not op.waiting and _pool_say("breakdown", a_, idx=0,
+                                                                      allow_engine_off=True):  # 29.11 (B.5)
                         deck.on_air.add(a_)
                         log(f"поломка: {a_} началась ({defect})")
                         next_at = max(next_at, driving_s + random.uniform(10, 20))
@@ -3552,7 +4293,7 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
                 continue
             here = [x for x in deck.allowed if not deck.offline(x)]
             if a_ in here and random.random() < 0.5:
-                played_nf = _pool_say("news_followup", a_)
+                played_nf = _pool_say("news_followup", a_, allow_engine_off=True)   # 29.11 (аудит B.5)
                 if played_nf:
                     deck.on_air.add(a_)
                     done_.append(a_)
@@ -3564,7 +4305,7 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
             elif a_ not in here and random.random() < 0.3:
                 pool = reaction_pool("news_followup", "general")
                 pick = next((x for x in pool if x[0] in here), None)
-                played_nf = bool(pick) and PLAYER.file(pick[1], pick[0]) == "ok"
+                played_nf = bool(pick) and PLAYER.file(pick[1], pick[0], allow_engine_off=True) == "ok"  # 29.11 (B.5)
                 if played_nf:
                     deck.on_air.add(pick[0])
                     done_.append(a_)
@@ -3580,23 +4321,28 @@ def arcs_tick(cfg, world, deck, op, st, hush, driving_s, next_at):
 # --- Донаты DonationAlerts -> голосовое бухгалтерии (пилот 19.11, donation_pilot) ---
 DA_URL = "https://www.donationalerts.com/api/v1/alerts/donations"
 DONATIONS_STATE_F = ROOT / "donations_state.json"     # не в git, см. .gitignore (как state.json)
-DA_TOKEN_F = ROOT.parent / "promo" / "donations" / "da_token.txt"   # тот же токен, что у receipts.py
+# тот же токен, что у receipts.py; 29.11: frozen-билд build/app_personal — токен на два уровня выше exe
+DA_TOKEN_F = next(
+    (p / "promo" / "donations" / "da_token.txt" for p in (ROOT.parent, ROOT.parent.parent)
+     if (p / "promo" / "donations" / "da_token.txt").exists()),
+    ROOT.parent / "promo" / "donations" / "da_token.txt",
+)
 DA_MOCK = os.environ.get("K15_DA_MOCK")   # тесты: json-файл-заглушка, без сети и платных вызовов
 
 
 def _donations_state():
     """(обработанные id, init). Файл с версией, терпимая загрузка (урок 8)."""
-    try:
-        st = json.loads(DONATIONS_STATE_F.read_text(encoding="utf-8"))
-        return set(st.get("ids", [])), bool(st.get("init"))
-    except (OSError, ValueError):
+    import json_store
+    st = json_store.load_json(DONATIONS_STATE_F, log=log)    # 29.11 (аудит A.3): откат к .bak при повреждении
+    if not isinstance(st, dict):
         return set(), False
+    return set(st.get("ids", [])), bool(st.get("init"))
 
 
 def _donations_save(ids):
+    import json_store
     try:
-        DONATIONS_STATE_F.write_text(json.dumps({"v": 1, "init": True, "ids": sorted(ids)}),
-                                     encoding="utf-8")
+        json_store.save_json(DONATIONS_STATE_F, {"v": 1, "init": True, "ids": sorted(ids)}, log=log)
     except OSError:
         pass
 
@@ -3806,7 +4552,7 @@ def play_murmur(world):
         y[:f] *= np.linspace(0, 1, f)
         y[-f:] *= np.linspace(1, 0, f)
     y = degrade(y, sr, 1.45) * 0.45
-    tmp = ROOT / "_murmur.wav"
+    tmp = _tmp_wav("_murmur.wav")                # 29.11 (аудит A.11): %TEMP%\kanal15, не ROOT
     sf.write(tmp, y, sr)
     PLAYER.file(tmp)
 
@@ -3866,13 +4612,17 @@ QUIT_REQ = {"why": None}      # set by «Выход» in the tray, by `CB-Radio.
 # «Эфир» levels (2026-11-05: Kirill's idea, the user chose 4 levels, one menu item). «Обычно» = how it was.
 AIR = {
     "calm":   {"name": "Спокойно", "meet_every_s": 900, "spawn_after_quiet_s": 360, "gap": (240, 480),
-               "max_inside": 2, "cooldown_factor": 1.5, "companion_chance": 0.20},
+               "max_inside": 2, "cooldown_factor": 1.5, "companion_chance": 0.20,
+               "foreign_factor": 0.35, "max_silence_s": 600},
     "normal": {"name": "Обычно", "meet_every_s": 480, "spawn_after_quiet_s": 150, "gap": (120, 300),
-               "max_inside": 3, "cooldown_factor": 1.0, "companion_chance": 0.25},
+               "max_inside": 3, "cooldown_factor": 1.0, "companion_chance": 0.25,
+               "foreign_factor": 1.0, "max_silence_s": 240},
     "busy":   {"name": "Оживлённо", "meet_every_s": 240, "spawn_after_quiet_s": 90, "gap": (90, 180),
-               "max_inside": 3, "cooldown_factor": 0.5, "companion_chance": 0.30},   # 5 = «балаган» (user)
+               "max_inside": 3, "cooldown_factor": 0.5, "companion_chance": 0.30,   # 5 = «балаган» (user)
+               "foreign_factor": 1.25, "max_silence_s": 150},
     "rush":   {"name": "Час пик", "meet_every_s": 120, "spawn_after_quiet_s": 60, "gap": (60, 120),
-               "max_inside": 4, "cooldown_factor": 0.25, "companion_chance": 0.35},
+               "max_inside": 4, "cooldown_factor": 0.25, "companion_chance": 0.35,
+               "foreign_factor": 1.5, "max_silence_s": 90},
 }
 
 
@@ -3880,6 +4630,10 @@ def apply_air(cfg, world, level):
     p = AIR.get(level) or AIR["normal"]
     cfg["air"] = level if level in AIR else "normal"
     cfg["gap_min_s"], cfg["gap_max_s"] = p["gap"]
+    # 01.12: runtime-поля для вентиля проезжих и сторожа тишины — по уровню «Эфир»; в config.json НЕ пишутся,
+    # чтобы переключение уровня в трее меняло пороги сразу, а явный max_silence_s в config.json сохранял приоритет
+    cfg["air_foreign_factor"] = p["foreign_factor"]
+    cfg["air_max_silence_s"] = p["max_silence_s"]
     if world:
         world.set_air(p)
     return p
@@ -3912,7 +4666,7 @@ def single_instance(port, quit_only=False, takeover=False):
             if takeover:
                 time.sleep(0.5)
     if not bound:
-        windowless = sys.stdout is None
+        windowless = WINDOWLESS         # 29.11 (аудит B.1): считано на уровне модуля — main() уже переназначил stdout
         if quit_only:
             ok = _send_quit(port)
             if not ok and windowless:
@@ -3930,7 +4684,7 @@ def single_instance(port, quit_only=False, takeover=False):
         sys.exit(0)
     if quit_only:                             # nothing to switch off
         s.close()
-        if sys.stdout is None:
+        if WINDOWLESS:                        # без консоли — иначе сообщение уходит в devnull
             ctypes.windll.user32.MessageBoxW(None, "«Канал 15» сейчас не запущен.", "Канал 15", 0x40)
         sys.exit(0)
     s.listen(2)
@@ -3948,7 +4702,8 @@ def single_instance(port, quit_only=False, takeover=False):
                     elif msg == b"quit":
                         QUIT_REQ["why"] = "по команде выключения"
                         c.sendall(b"ok")
-                        threading.Timer(4.0, os._exit, (0,)).start()   # main loop may be busy playing a scene
+                        # 29.11 (аудит A.15): флаш журнала перед os._exit (atexit обходится)
+                        threading.Timer(4.0, _flush_and_exit, (0,)).start()   # main loop may be busy playing a scene
             except OSError:
                 time.sleep(1)
     import threading
@@ -3994,18 +4749,20 @@ def selftest():
     first = next(iter(snd_glob(AUDIO, "*/*.wav")), None)
     x, sr = sf.read(first, dtype="float32")
     print("звук читается:", first.name, sr, f"{len(x) / sr:.1f} с")
-    acts = load_phrases()["actors"]
-    w = world_mod.World(load_cfg(), acts)
-    print("мир:", len(w.cities), "городов,", len(w.drivers), "водителей")
+    try:                                  # 29.11 (аудит A.3): битый файл фраз — понятная строка, а не traceback-краш
+        acts = load_phrases()["actors"]
+        w = world_mod.World(load_cfg(), acts)
+        print("мир:", len(w.cities), "городов,", len(w.drivers), "водителей")
+    except Exception as e:
+        print("мир:", repr(e))
     try:
         import company
         print("сохранения игры:", company.savegame.SAVES)
     except Exception as e:
         print("компания:", repr(e))
     print("распознавание:", intents.understand("Михалыч, как дела?"))
-    from faster_whisper import WhisperModel
     local = ROOT / "models" / "whisper-small"
-    m = WhisperModel(str(local) if (local / "model.bin").exists() else "small", device="cpu", compute_type="int8")
+    m = _whisper_load(str(local) if (local / "model.bin").exists() else "small")   # 29.11 (аудит A.6): frozen — без сети
     from scipy.signal import resample_poly
     y = resample_poly(x, 1, 3).astype(np.float32) if sr == 48000 else x
     print("whisper:", " ".join(s.text for s in m.transcribe(y, language="ru")[0]).strip())
@@ -4108,6 +4865,10 @@ def _report_dialog():
             q.put(("fail", e, z))
             return
         q.put(("sent", rid, z))
+        try:
+            z.unlink()      # 29.11 (аудит B.22): отправленный архив с диска убираем (не копим в reports/)
+        except OSError:
+            pass
 
     def poll():
         try:
@@ -4201,16 +4962,8 @@ def _show_report(z):
     os.startfile(BOT_URL)
 
 
-def _hide_speech(data):
-    """The log without the player's own words: in «тангента: «…»» lines the phrase is replaced, what the radio
-    understood (intent, who answered) stays."""
-    import re as _re
-    out = []
-    for ln in data.decode("utf-8", "replace").splitlines():
-        if "тангента" in ln and "«" in ln:
-            ln = _re.sub(r"«[^»]*»", "«(скрыто)»", ln)
-        out.append(ln)
-    return NL.join(out).encode("utf-8")
+# 29.11 (предрелизный аудит A.14): дубль _hide_speech удалён — маскировка слов игрока («тангента: «…»»
+# и «заметка записана …: «…»») живёт в report_log.py (mask_speech / pick_log_fragment), одна на всех.
 
 
 # REPORT-SEC-1 (ревизия v1.41): диагностический ZIP уходил человеку в чат — config.json попадал
@@ -4275,7 +5028,7 @@ def make_report(show=True, hide_speech=False):
                 if name == "cb_radio.log":
                     data = pick_log_fragment(data, hide_speech)     # свежий хвост в хронологии (report_log.py, P0-3)
                 elif name == "cb_radio_errors.log" and hide_speech:
-                    data = _hide_speech(data)      # в ошибках тоже бывают слова игрока (intent, понимание речи)
+                    data = mask_speech(data)      # в ошибках тоже бывают слова игрока (intent, понимание речи)
                 zf.writestr(name, data)
         zf.writestr("about.json", json.dumps({"version": VERSION, "date": VERSION_DATE, "build": BUILD_NAME,
                                               "speech_hidden": bool(hide_speech),
@@ -4349,10 +5102,10 @@ def _report_prev_crash():
 
 def main(argv):
     global TRAY_STATE, OVERLAY, GUEST_HOOK
-    if sys.stdout is None or sys.stderr is None:      # 20.11 (стрим #11): print в умирающую консоль ронял рацию
-        try:                                          # (OSError 22 на print) — под pythonw/закрытом окне все
-            sys.stdout = open(os.devnull, "w")        # print'ы глушим devnull'ом, журнал — файлом
-            sys.stderr = open(os.devnull, "w")
+    if WINDOWLESS or sys.stderr is None:      # 20.11 (стрим #11): print в умирающую консоль ронял рацию
+        try:                                  # (OSError 22 на print) — под pythonw/закрытом окне все
+            sys.stdout = open(os.devnull, "w")   # print'ы глушим devnull'ом, журнал — файлом
+            sys.stderr = open(os.devnull, "w")   # 29.11: признак «нет консоли» — WINDOWLESS (модульный), см. аудит B.1
         except OSError:
             pass
     try:                                      # native crashes (audio / whisper / joystick DLLs) -> crash.log
@@ -4416,7 +5169,9 @@ def main(argv):
     ov_port = int(ov.get("port", 47823))
 
     def overlay_set(on):
-        """Stream overlay for OBS (browser source, localhost only). OFF by default; tray toggles it, choice saved."""
+        """Stream overlay for OBS (browser source, localhost only). OFF by default; tray toggles it, choice saved.
+        29.11 (аудит B.2): ветки вкл/выкл разведены — раньше при on=False оверлей никогда не выключался;
+        cfg обновляем и в памяти, и на диске (атомарно). Вызывается только из главного цикла/старта."""
         global OVERLAY
         try:
             import overlay as overlay_mod
@@ -4425,8 +5180,10 @@ def main(argv):
                 # never in players' builds (config "subs_journal" overrides)
                 jr = ROOT / "subs" if cfg.get("subs_journal", not BUILD_NAME and not getattr(sys, "frozen", False)) else None
                 OVERLAY = overlay_mod if overlay_mod.start(ov_port, PHRASES_JSON, BUILD_NAME or VARIANT, log, jr) else None
-            if OVERLAY:
-                OVERLAY.add_texts(secret_texts())
+                if OVERLAY:
+                    OVERLAY.add_texts(secret_texts())
+                else:
+                    log("оверлей для стрима: не запустился")
             else:
                 OVERLAY = None
                 overlay_mod.stop()
@@ -4434,12 +5191,11 @@ def main(argv):
         except Exception as e:
             OVERLAY = None
             log(f"оверлей для стрима не запустился: {e!r}")
+        cfg["overlay"] = {"enabled": bool(OVERLAY), "port": ov_port}     # и в памяти, и на диске
         try:                                  # remember the choice (other settings untouched)
-            cur = json.loads(CFG_FILE.read_text(encoding="utf-8-sig")) if CFG_FILE.exists() else {}
-            cur["overlay"] = {"enabled": bool(OVERLAY), "port": ov_port}
-            CFG_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+            update_cfg(lambda cur: cur.__setitem__("overlay", dict(cfg["overlay"])))
+        except Exception as e:
+            log(f"настройки не сохранились: {e!r}")
 
     if ov.get("enabled", False):
         overlay_set(True)
@@ -4456,7 +5212,7 @@ def main(argv):
                 log("значок в трее не запустился: нет pystray")
         except Exception as e:
             log(f"значок в трее не запустился: {e!r}")
-        if not tray and sys.stdout is None:   # windowless and no icon: at least tell how to switch it off
+        if not tray and WINDOWLESS:           # windowless and no icon: at least tell how to switch it off
             ctypes.windll.user32.MessageBoxW(
                 None, "Значок рации возле часов не появился, но эфир работает.\n\nВыключить «Канал 15»: ярлык "
                       "«Выключить Канал 15» в меню «Пуск» или ещё раз ярлык «Канал 15».", "Канал 15", 0x40)
@@ -4494,6 +5250,7 @@ def main(argv):
                 tray.notify("Окно переназначения не открылось. Подробности в журнале эфира.")
 
         def ptt_rebind_dialog():
+            import queue
             import tkinter as tk
             from tkinter import ttk
             root = tk.Tk()
@@ -4504,6 +5261,7 @@ def main(argv):
             status = tk.Label(root, text=f"Сейчас: {ptt.describe()}\nЖду нажатия…", font=("Segoe UI", 11, "bold"), fg="#333")
             status.pack(pady=10)
             result = {"ptt": None, "base": {}, "listeners": [], "stopped": False}
+            ev_q = queue.Queue()     # 29.11 (аудит A.9): события из потоков pynput — только сюда, Tk трогает poll_buttons
 
             def cleanup():
                 result["stopped"] = True
@@ -4512,7 +5270,12 @@ def main(argv):
                         li.stop()
                     except Exception:
                         pass
-                root.destroy()
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
+
+            root.protocol("WM_DELETE_WINDOW", cleanup)   # 29.11 (аудит A.9): [X] — слушатели останавливаем, не течём
 
             def got(value, text):
                 result["ptt"] = value
@@ -4541,13 +5304,34 @@ def main(argv):
                         num = (pressed & -pressed).bit_length() - 1
                         got((name, num), f"{name}, кнопка {num}")
                         return
+                # 29.11 (аудит A.9): клавиатура/мышь — разбираем очередь событий; Tk-виджеты из потоков pynput не трогаем
+                while True:
+                    try:
+                        kind, name, extra = ev_q.get_nowait()
+                    except queue.Empty:
+                        break
+                    if kind == "mouse":
+                        try:
+                            if root.winfo_containing(extra[0], extra[1]) is not None:
+                                continue    # a click on this very dialog (e.g. «Отмена») must not become the button
+                        except Exception:
+                            pass
+                    got((kind, name), f"клавиша {name}" if kind == "keyboard" else f"мышь: {name}")
+                    return
                 root.after(40, poll_buttons)
 
             def kb_release(key):
                 if result["ptt"] or result["stopped"]:
                     return
                 try:
-                    got(("keyboard", _input_name(key)), f"клавиша {_input_name(key)}")
+                    name = _input_name(key)
+                    # 29.11 (русская раскладка): букву любой раскладки сохраняем каноническим латинским
+                    # именем физической клавиши («м»/«v» -> "v") — config.json не зависит от раскладки;
+                    # старые конфиги с «м» продолжают работать через таблицу _RU_VK в _vk_of_name
+                    vk = _vk_of_name(name)
+                    if vk is not None and 0x41 <= vk <= 0x5A:
+                        name = chr(vk).lower()
+                    ev_q.put(("keyboard", name, None))
                 except Exception as e:
                     import traceback
                     log(f"ошибка обработки клавиши: {e!r}", tb=traceback.format_exc())
@@ -4556,9 +5340,7 @@ def main(argv):
                 if not pressed or result["ptt"] or result["stopped"]:
                     return
                 try:
-                    if root.winfo_containing(x, y) is not None:
-                        return            # a click on this very dialog (e.g. «Отмена») must not become the button
-                    got(("mouse", _input_name(button)), f"мышь: {_input_name(button)}")
+                    ev_q.put(("mouse", _input_name(button), (x, y)))
                 except Exception as e:
                     import traceback
                     log(f"ошибка обработки мыши: {e!r}", tb=traceback.format_exc())
@@ -4589,7 +5371,8 @@ def main(argv):
             if result["ptt"]:
                 try:
                     cfg["ptt"] = {"device": result["ptt"][0], "button": result["ptt"][1]}
-                    CFG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+                    update_cfg(lambda cur: cur.__setitem__("ptt", {"device": result["ptt"][0],
+                                                                   "button": result["ptt"][1]}))   # атомарно + .bak
                     log(f"кнопка рации переназначена: {result['ptt']}")
                     ptt.want_rebind = cfg["ptt"]        # applied by the very next poll() — restart not needed
                     tray.notify(f"Кнопка рации: {result['ptt'][0]}, {result['ptt'][1]}.\nЖмите её в эфире — перезапуск не нужен.")
@@ -4625,6 +5408,19 @@ def main(argv):
                 return None
             return "flag" if gamecheck.admin_flags() else ("restart" if not gamecheck.is_admin() else None)
         tray.HOOKS.update(admin_state=admin_state, admin_fix=admin_fix, admin_restart=admin_restart)
+    global SECRETS
+    if _tainik:
+        # 29.11 (аудит B.18): загрузка секретов и add_secrets — ДО создания Ears: фоновый _worker
+        # распознавания читает INTENTS/_NAME_STEMS, и мутировать их после старта потока — гонка
+        try:
+            import intents as _intents
+            SECRETS = _tainik.load(ROOT / "phrases")
+            SECRET_KINDS.update(_tainik.kinds(SECRETS))
+            _intents.add_secrets(SECRETS.get("intents"))
+            if OVERLAY:
+                OVERLAY.add_texts(secret_texts())
+        except Exception as e:
+            log(f"секреты: {e!r}")
     ptt = PTT(cfg)
     PLAYER.ptt = ptt            # poll() сам смотрит self.ok — так переназначение из меню (1.28) оживляет тангенту сразу
     op = None                   # Operator ниже; ensure_ears() дергается из главного цикла, к тому моменту op уже есть
@@ -4642,23 +5438,25 @@ def main(argv):
         import mic as mic_mod
 
         def mic_set(name):
-            if ears[0].open(name):
-                if not ears[0].ok:            # no microphone at start: the recogniser starts now
-                    import threading
-                    ears[0].ok = True
-                    ears[0].want_model = threading.Event()
-                    threading.Thread(target=ears[0]._worker, args=((cfg.get("mic") or {}).get("model", "small"),),
-                                     daemon=True).start()
-                ptt.ears = ears[0]
-                op.ears = ears[0]
+            with ears[0]._open_lock:
+                if not ears[0].open(name):
+                    return
+                # под _open_lock: next_ears_watch в главном цикле тоже открывает через _open_lock —
+                # watchdog не успеет переоткрыть СТАРЫЙ микрофон до записи нового имени в cfg
                 cfg.setdefault("mic", {})["device"] = name
-                try:
-                    cur = json.loads(CFG_FILE.read_text(encoding="utf-8-sig"))
-                    cur.setdefault("mic", {})["device"] = name
-                    CFG_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=4), encoding="utf-8")
-                except (OSError, ValueError) as e:
-                    log(f"настройки не сохранились: {e!r}")
-                ears[0].last_info = "микрофон сменён — нажмите тангенту и скажите что-нибудь"
+            if not ears[0].ok:            # no microphone at start: the recogniser starts now
+                import threading
+                ears[0].ok = True
+                ears[0].want_model = threading.Event()
+                threading.Thread(target=ears[0]._worker, args=((cfg.get("mic") or {}).get("model", "small"),),
+                                 daemon=True).start()
+            ptt.ears = ears[0]
+            op.ears = ears[0]
+            try:
+                update_cfg(lambda cur: cur.setdefault("mic", {}).__setitem__("device", name))  # 29.11: атомарно
+            except Exception as e:
+                log(f"настройки не сохранились: {e!r}")
+            ears[0].last_info = "микрофон сменён — нажмите тангенту и скажите что-нибудь"
         tray.HOOKS.update(mics=lambda: [n for _, n in mic_mod.inputs(sd)], mic_now=lambda: ears[0].dev_name,
                           mic_info=lambda: ears[0].last_info, mic_set=mic_set)
 
@@ -4702,17 +5500,7 @@ def main(argv):
         except Exception as e:
             world = None
             log(f"живая трасса не запустилась: {e!r}")
-    global BONDS, SECRETS
-    if _tainik:
-        try:
-            import intents as _intents
-            SECRETS = _tainik.load(ROOT / "phrases")
-            SECRET_KINDS.update(_tainik.kinds(SECRETS))
-            _intents.add_secrets(SECRETS.get("intents"))
-            if OVERLAY:
-                OVERLAY.add_texts(secret_texts())
-        except Exception as e:
-            log(f"секреты: {e!r}")
+    global BONDS
     try:                                      # 2026-11-06: friendship & mood (bonds.py)
         import bonds as bonds_mod
         BONDS = bonds_mod.Bonds(ROOT / "bonds.json", PHRASES_JSON, log)
@@ -4728,6 +5516,13 @@ def main(argv):
     QUEST_ST = quest_st_load()                   # «передай»/«не спишь?»: поручение и служебные дни (11.11)
     if QUEST_ST.get("errand"):
         log(f"поручение активно: {QUEST_ST['errand']['from']} -> {QUEST_ST['errand']['to']}")
+    try:                                         # 29.11 (аудит B.19): закрытая свадьба Витьки — из
+        _vw_done = int(QUEST_ST.get("vityok_wedding", 0) or 0) >= 8   # quest_state.json, иначе после
+    except (TypeError, ValueError):              # перезапуска паничные singles возвращались в колоду
+        _vw_done = False
+    if _vw_done:
+        VITYOK_WEDDING_DONE[0] = True
+        log("арка Витьки закрыта ранее (quest_state): паничные реплики в колоду не возвращаются")
     upd = None
     try:                                      # 2026-11-05: quiet background updates (updater.py, launcher.py)
         import updater as updater_mod
@@ -4744,10 +5539,8 @@ def main(argv):
             def upd_auto():
                 upd.auto = not upd.auto
                 try:
-                    cur = json.loads(CFG_FILE.read_text(encoding="utf-8-sig"))
-                    cur.setdefault("update", {})["auto"] = upd.auto
-                    CFG_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=4), encoding="utf-8")
-                except (OSError, ValueError):
+                    update_cfg(lambda cur: cur.setdefault("update", {}).__setitem__("auto", upd.auto))  # 29.11: атомарно
+                except Exception:
                     pass
 
             def upd_install_run():
@@ -4762,7 +5555,7 @@ def main(argv):
                     return
                 TRAY_STATE["quit"] = True                 # как «Выключить рацию»: мир сохранится и процесс уйдёт
                 QUIT_REQ["why"] = "установка обновления"
-                threading.Timer(4.0, os._exit, (0,)).start()
+                threading.Timer(4.0, _flush_and_exit, (0,)).start()   # 29.11 (аудит A.15): флаш журнала перед выходом
 
             def upd_install_open():
                 url = getattr(upd, "installer_url", None)
@@ -4781,8 +5574,9 @@ def main(argv):
                               upd_inst_ver=lambda: getattr(upd, "installer_ver", None) or "",
                               upd_inst_dl=lambda: bool(getattr(upd, "need_installer", False))
                               and not getattr(upd, "installer_file", None),
-                              upd_inst_run=upd_install_run, upd_inst_open=upd_install_open,
-                              changelog=lambda: os.startfile(str(ROOT / "CHANGELOG.md")))
+                              upd_inst_run=upd_install_run, upd_inst_open=upd_install_open)
+            # 29.11 (аудит B.19): «Что нового…» — локальная функция tray.changelog (проверка наличия
+            # CHANGELOG.md + fallback notepad.exe), hook больше не нужен
     except Exception as e:
         log(f"обновления не подключились: {e!r}")
     log(f"папка рации: {ROOT}")               # диагностика: две копии программы в логе неотличимы иначе (Данила 08.11)
@@ -4801,13 +5595,12 @@ def main(argv):
         def air_set(level):
             p = apply_air(cfg, world, level)
             try:
-                cur = json.loads(CFG_FILE.read_text(encoding="utf-8-sig"))
-                cur["air"] = cfg["air"]
-                CFG_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=4), encoding="utf-8")
-            except (OSError, ValueError) as e:
+                update_cfg(lambda cur: cur.__setitem__("air", cfg["air"]))   # 29.11: атомарно + .bak
+            except Exception as e:
                 log(f"настройки не сохранились: {e!r}")
             log(f"эфир: {p['name']} (из меню значка)")
-        tray.HOOKS.update(overlay_on=lambda: bool(OVERLAY), overlay_toggle=lambda: overlay_set(not OVERLAY),
+        # 29.11 (аудит B.2): тумблер оверлея — через заявку в главный цикл (тред трея OVERLAY сам не трогает)
+        tray.HOOKS.update(overlay_on=lambda: bool(OVERLAY), overlay_toggle=overlay_tray_toggle,
                           overlay_url=lambda: f"http://127.0.0.1:{ov_port}/")
         tray.HOOKS.update(air_levels=lambda: [(k, v["name"]) for k, v in AIR.items()],
                           air_now=lambda: cfg.get("air", "normal"), air_set=air_set)
@@ -4817,10 +5610,8 @@ def main(argv):
             cfg["static"] = level
             STATIC_NOW["k"] = STATIC[level]["k"]
             try:
-                cur = json.loads(CFG_FILE.read_text(encoding="utf-8-sig"))
-                cur["static"] = level
-                CFG_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=4), encoding="utf-8")
-            except (OSError, ValueError) as e:
+                update_cfg(lambda cur: cur.__setitem__("static", level))     # 29.11: атомарно + .bak
+            except Exception as e:
                 log(f"настройки не сохранились: {e!r}")
             log(f"помехи: {STATIC[level]['name']} (из меню значка)")
         tray.HOOKS.update(static_levels=lambda: [(k, v["name"]) for k, v in STATIC.items()],
@@ -4837,10 +5628,9 @@ def main(argv):
             else:
                 convoy.host_stop(log)
             try:
-                cur = json.loads(CFG_FILE.read_text(encoding="utf-8-sig")) if CFG_FILE.exists() else {}
-                cur["guest"] = {"port": gport, "enabled": convoy.host_on()}
-                CFG_FILE.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
-            except (OSError, ValueError) as e:
+                update_cfg(lambda cur: cur.__setitem__(
+                    "guest", {"port": gport, "enabled": convoy.host_on()}))   # 29.11: атомарно + .bak
+            except Exception as e:
                 log(f"настройки не сохранились: {e!r}")
 
         def guest_hook(edge):
@@ -4861,11 +5651,14 @@ def main(argv):
         convoy.host_start(int((cfg.get("guest") or {}).get("port", convoy.GUEST_PORT)), log, cfg=cfg)
     GUEST_HOOK = guest_hook               # PTT зовёт это на нажатие/отпускание (только когда хозяин принимает гостя)
     w_acc, w_saved = 0.0, time.monotonic()
+    next_ears_watch = 0.0    # 29.11 (аудит A.8): периодическая проверка живости микрофонного потока (monotonic)
+    no_game_since = None     # 29.11 (аудит A.10): игра закрыта дольше 10 с — отпускаем shared-memory view
     job_t = 0.0
     hired_seen = set(deck.st.get("hired_seen") or [])   # твои водители, о которых уже докладывали;
                                                         # запоминаются в state.json между сессиями (24.11)
     hq, last_hired = [], -1e9   # hired drivers to put on air: (due, id, "loaded"|"empty", noticed)
     deliv_pending, last_deliv = [], -1e9     # their deliveries -> the accountant's report (not more than 1 per 25 min)
+    last_ads_tick = 0.0                      # 29.11 (аудит B.7): ads.tick — не чаще раза в ~1.0 с (было 20 Гц)
     op.world, op.game = world, game
 
     def answer_op():
@@ -4887,23 +5680,103 @@ def main(argv):
     murmur_acc, next_murmur = 0.0, random.uniform(60, 150)
     foreign_valve.update({"prev_s": None, "force": False})   # 23.11: вентиль тикает по реальному времени — сброс якоря
     buh_q, fines_day = [], {}                # accountant's voice messages after your fines
+
+    def buh_add(when, kind):
+        """Голосовое бухгалтерии в очередь. 29.11 (аудит B.19): дедуп по kind и сортировка по времени
+        при КАЖДОМ добавлении — отложенный донат (+30-90 с) не задерживает срочные chat__/subs/
+        superchat/donate_pitch__/stream_news (раньше очередь сортировал только часть мест)."""
+        buh_q.append((when, kind))
+        if len(buh_q) > 1:
+            seen_k, ded = set(), []
+            for q in sorted(buh_q, key=lambda q: q[0]):
+                if q[1] not in seen_k:
+                    seen_k.add(q[1]); ded.append(q)
+            buh_q[:] = ded
     meme_acc, next_meme = 0.0, random.uniform(240, 480)   # 11.11: мемы — редкая болтовня, интервал по времени в пути
     next_stream_banter = 120.0   # 16.11: режим стрима (пилот) — первый тик бантера; дальше интервал из cfg
     stream_was_on, stream_news_at = False, None   # 19.11: фронт включения режима стрима; следующее голосовое stream_news (monotonic)
-    next_viewers_poll = 60.0  # 19.11 (stream_viewers_pilot): первый опрос зрителей через минуту (monotonic, настоящие с)
-    next_chat_poll = 90.0     # 19.11: чат — чуть позже (сначала liveChatId)
-    next_subs_poll = 120.0    # 19.11: подписчики
-    next_sc_poll = 150.0      # 19.11: super chat
-    next_pitch_poll = 200.0   # 19.11 (stream_donate_pitch_pilot): первый шанс питча
-    next_donations_poll = 60.0   # 19.11 (donation_pilot): первый опрос донатов через минуту после старта
-    da_fails = 0                 # 20.11 (стрим #11): подряд идущие сетевые сбои DA -> экспоненциальный бэкофф
+    # 29.11 (аудит B.6): ВСЕ сетевые опросы (зрители/чат/подписчики/superchat/питч/донаты) — в фоновом
+    # daemon-потоке: таймаут DNS/VPN/сети (до 30 с на запрос, подряд — минуты) раньше замораживал главный
+    # цикл (PTT.poll(), world, плеер, таймер STT). Поток кладёт готовые события (kind, задержка lo/hi)
+    # в net_q — главный цикл разбирает её без блокировок; ошибки логируются, поток не умирает.
+    # Вызовы streampeek сериализованы внутри одного этого потока (как раньше — главным циклом).
+    import queue as _queue_mod
+    net_q, net_req = _queue_mod.Queue(), _queue_mod.Queue()
+
+    def _net_worker():
+        nxt = {"viewers": 60.0, "chat": 90.0, "subs": 120.0, "sc": 150.0,   # прежние next_*_poll (monotonic)
+               "pitch": 200.0, "don": 60.0}
+        da_fails = 0             # 20.11 (стрим #11): подряд идущие сетевые сбои DA -> экспоненциальный бэкофф
+        while True:
+            try:
+                try:                             # заявки главного цикла (фронт включения режима стрима)
+                    while True:
+                        if net_req.get_nowait() == "session_start":
+                            streampeek.session_start()   # новая сессия: рекорд/фишка заново, зерно свежее
+                            t0_ = time.monotonic()
+                            nxt.update({"viewers": t0_ + 60.0, "chat": t0_ + 90.0, "subs": t0_ + 120.0,
+                                        "sc": t0_ + 150.0, "pitch": t0_ + 200.0})
+                except _queue_mod.Empty:
+                    pass
+                now = time.monotonic()
+                # 19.11: зрители/чат/подписчики/super chat — по своим интервалам, только в режиме стримера
+                if STREAM_ON[0] and cfg.get("stream_viewers_pilot"):
+                    if now >= nxt["viewers"]:
+                        nxt["viewers"] = now + streampeek.POLL_EVERY_S
+                        kind = streampeek.tick(log=log)
+                        if kind:
+                            net_q.put((f"viewers__{kind}", 5, 15))
+                    if now >= nxt["chat"]:       # liveChatMessages = 5 ед. квоты (~300 ед./час)
+                        nxt["chat"] = now + streampeek.CHAT_POLL_EVERY_S
+                        kind = streampeek.chat_tick(now=now, log=log)
+                        if kind:
+                            net_q.put((f"chat__{kind}", 5, 15))
+                    if now >= nxt["subs"]:
+                        nxt["subs"] = now + streampeek.SUBS_POLL_EVERY_S
+                        kind = streampeek.subs_tick(now=now, log=log)
+                        if kind:
+                            net_q.put(("subs", 5, 15))
+                    if now >= nxt["sc"]:
+                        nxt["sc"] = now + streampeek.SUPERCHAT_POLL_EVERY_S
+                        kind = streampeek.superchat_tick(now=now, log=log)
+                        if kind:
+                            net_q.put(("superchat", 5, 15))
+                # 19.11 (stream_donate_pitch_pilot): решения в модуле, здесь только постановка голосового
+                if STREAM_ON[0] and cfg.get("stream_donate_pitch_pilot") and now >= nxt["pitch"]:
+                    nxt["pitch"] = now + 60.0
+                    kind = streampeek.pitch_tick(now=now, log=log)
+                    if kind:
+                        net_q.put((f"donate_pitch__{kind}", 5, 15))
+                # 19.11 (donation_pilot): фоновый опрос донатов; 20.11: при сбое (DA режет зарубежный
+                # IP/VPN) бэкофф 30 с * 2^n (потолок 15 мин), причина в лог один раз; при живой сети сброс
+                if cfg.get("donation_pilot") and now >= nxt["don"]:
+                    fresh = donations_poll(log)
+                    if fresh is None:
+                        da_fails += 1
+                        wait = min(30.0 * (2 ** min(da_fails, 5)), 900.0)
+                        nxt["don"] = now + wait
+                        if da_fails == 1 or da_fails % 10 == 0:
+                            log(f"донаты: DonationAlerts не отвечает (часто режет зарубежный IP/VPN) — "
+                                f"повтор через {wait:.0f} с")
+                    else:
+                        if da_fails:
+                            log(f"донаты: опрос восстановился после {da_fails} сбоев")
+                        da_fails = 0
+                        nxt["don"] = now + random.uniform(15, 20)
+                    if fresh:
+                        streampeek.note_donation(now)   # 19.11: метка для after_donation-питча
+                        net_q.put(("donation", 30, 90))
+            except Exception as e:
+                log(f"сетевые опросы: {e!r}")    # ошибка одного тика не роняет поток
+            time.sleep(1.0)
+
+    threading.Thread(target=_net_worker, daemon=True).start()
     stream_acc = 0.0   # 17.11 (стрим #8): отдельный аккумулятор времени в пути — driving_s после каждой
                        # реплики сбрасывается в 0, по нему бантер до 480-900 с никогда не доживал
     log(f"Канал 15 v{VERSION} ({VERSION_DATE}) запущен: {len(all_phrases())} шт., пауза {cfg['gap_min_s']}-{cfg['gap_max_s']} с. Жду игру...")
     driving_s = 0.0
     next_at = random.uniform(*cfg["first_after_s"])
     wq_until = 0.0                         # 11.11: залп приветствий при массовом входе в зону — не чаще одного за 25-45 с
-    max_silence = float(cfg.get("max_silence_s", 240))   # user 2026-11-04: «главное чтобы не было тихого эфира»
     quiet_drive, seen_voices = 0.0, 0
     kgap = cfg.get("kerchunk_gap_s") or []
     fx = snd_glob(FX, "kerchunk_*.wav")
@@ -4917,6 +5790,8 @@ def main(argv):
             ptt.poll()
             now = time.monotonic()
             dt, last = now - last, now
+            dt = min(max(0.0, dt), 5.0)      # 29.11 (аудит A.19): после сна ПК/фриза скачок dt телепортировал
+                                             # NPC-водителей и сдвигал таймеры — шаг мира не больше 5 с
             for kind, val in convoy.host_poll(log):          # «онлайн-конвой»: события от гостя
                 if kind == "ptt":
                     convoy.GUEST_PTT_DOWN[0] = val
@@ -4937,6 +5812,29 @@ def main(argv):
                 else:
                     log(f"конвой: битое сообщение от гостя: {val[:80]!r}")
             st = game.state(cfg["require_engine_on"])
+            # 29.11 (аудит A.10): игра долго закрыта — отпускаем сегменты общей памяти. Старый view мёртв
+            # (ETS2 убил объект маппинга) и держал бы устаревшие данные; при новом запуске игры все три
+            # класса откроют память заново (state()/poll()/_attach() сами зовут _open при _p is None)
+            if st == "no_game":
+                no_game_since = now if no_game_since is None else no_game_since
+                if no_game_since and now - no_game_since > 10:
+                    game.close()
+                    fines.close()
+                    bus.close()
+                    no_game_since = now              # не дёргать UnmapViewOfFile каждый кадр
+            else:
+                no_game_since = None
+            # 29.11 (аудит A.8): микрофонный поток мог прерваться (USB/драйвер/другое приложение) —
+            # следим и переоткрываем, иначе тангента навсегда молчит
+            if ears[0] and ears[0].ok and now >= next_ears_watch:
+                next_ears_watch = now + 5.0
+                _stream = ears[0].stream
+                if _stream is not None and not _stream.active:
+                    log("микрофон: поток прервался — переоткрываю")
+                    # reopen_from_cfg: устройство читается из cfg под _open_lock атомарно с mic_set —
+                    # выбор пользователя не откатывается на старый микрофон
+                    if not ears[0].reopen_from_cfg(cfg):
+                        next_ears_watch = now + 30.0     # устройство отвалилось — не спамим, повторим через 30 с
             if st != "driving":
                 CARE_REST[0] = None                  # стоянка/пауза — отдых: ночной счётчик «не спишь?» сбрасывается
                 CARE_LAST[0] = 0.0                   # 27.11: и кулдаун постановки — после отдыха заслон не держит
@@ -5023,7 +5921,8 @@ def main(argv):
                 finally:
                     if tray:
                         tray.stop()
-                    os._exit(0)                  # PTT / ears threads must not keep a windowless process alive
+                    _flush_and_exit(0)           # PTT / ears threads must not keep a windowless process alive
+                                                 # 29.11 (аудит A.15): флаш журнала перед os._exit
             if tray:
                 tray.set_state(st, inside=sorted(world.inside) if world else [])
             if BONDS and world:
@@ -5103,21 +6002,15 @@ def main(argv):
                                     hq.append((now_ + random.uniform(5, 25), k, "loaded" if h.get("cargo") else "empty",
                                                now_))
                             # deliveries of your hired drivers -> a voice message from the accountant
-                            if world.company.deliveries:
-                                deliv_pending += world.company.deliveries
-                                world.company.deliveries.clear()
+                            _new_deliv = world.company.pop_deliveries()   # 29.11 (аудит B.16): атомарно (лок в Company)
+                            if _new_deliv:
+                                deliv_pending += _new_deliv
                             if deliv_pending and time.monotonic() - last_deliv > 1500:
                                 big = max(int(x.get("revenue") or 0) for x in deliv_pending) >= 100000
                                 kind = "delivery_big" if big else ("delivery_many" if len(deliv_pending) > 1 else "delivery")
                                 if reaction_pool("buh", kind):
-                                    buh_q.append((time.monotonic() + random.uniform(60, 180), kind))
-                                    # 1.33 (Игорь): одинаковые голосовые подряд не копятся — дедуп по kind
-                                    seen_k, ded = set(), []
-                                    for q in sorted(buh_q, key=lambda q: q[0]):
-                                        if q[1] not in seen_k:
-                                            seen_k.add(q[1]); ded.append(q)
-                                    buh_q[:] = ded
-                                    buh_q.sort(key=lambda q: q[0])
+                                    # 1.33 (Игорь): одинаковые голосовые подряд не копятся — дедуп/сортировка в buh_add
+                                    buh_add(time.monotonic() + random.uniform(60, 180), kind)
                                 log(f"доставки твоих водителей: {len(deliv_pending)} -> бухгалтерия: {kind}")
                                 deliv_pending, last_deliv = [], time.monotonic()
                         ev = world.update(p_[0], p_[1], w_acc, p_[2])
@@ -5240,8 +6133,11 @@ def main(argv):
                             deck.prefer.discard(k)
                             # he talked in this meeting: "…пропадаешь…" through the noise as he goes
                             pk = line_of("world", "leave", k)
+                            # 01.12 (стрим #21, 21:25:59): «...пропадает» звучал через минуту после bye —
+                            # ушедший в offline (grace/off_until) прощание уже сказал, повторно не зовём
                             if (k in PLAYER.spoke and pk and random.random() < 0.8 and st == "driving"
-                                    and not ptt.down and not op.pending and not op.waiting):
+                                    and not ptt.down and not op.pending and not op.waiting
+                                    and not deck.offline(k)):
                                 log(f"  {k} пропадает")
                                 PLAYER.file(pk[1], k)
                             PLAYER.spoke.discard(k)
@@ -5260,12 +6156,7 @@ def main(argv):
                             kind = BUH_KIND.get(off, "generic")
                             if fines_day[day] >= 3 and random.random() < 0.7:
                                 kind = "escalation"
-                            buh_q.append((time.monotonic() + random.uniform(40, 150), kind))
-                            seen_k, ded = set(), []
-                            for q in sorted(buh_q, key=lambda q: q[0]):
-                                if q[1] not in seen_k:
-                                    seen_k.add(q[1]); ded.append(q)
-                            buh_q[:] = ded
+                            buh_add(time.monotonic() + random.uniform(40, 150), kind)   # дедуп/сортировка внутри
                     w_acc = 0.0
                 if time.monotonic() - w_saved > 60:
                     world.save()
@@ -5319,7 +6210,7 @@ def main(argv):
                 pick = deck.choose(pool) if pool else None
                 if pick:
                     log(f"эфир: тишина кончилась, первым возвращается {pick[0]}")
-                    PLAYER.file(pick[1], pick[0])
+                    PLAYER.file(pick[1], pick[0], allow_engine_off=True)     # 29.11 (аудит B.5)
                     deck.on_air.add(pick[0])
                     bond_add(pick[0], 1, "вернулся после тишины")
                     next_at = max(next_at, driving_s + random.uniform(15, 30))
@@ -5334,7 +6225,7 @@ def main(argv):
                     if pick:
                         log(f"эфир: поручение {ek} ({a_} -> {b_})" if ek == "ask"
                             else f"эфир: поручение просрочено ({a_})")
-                        PLAYER.file(pick[1], pick[0])
+                        PLAYER.file(pick[1], pick[0], allow_engine_off=True)     # 29.11 (аудит B.5)
                         deck.on_air.add(pick[0])
                         next_at = max(next_at, driving_s + random.uniform(15, 30))
                         continue
@@ -5348,7 +6239,7 @@ def main(argv):
                     pick = line_of("care", "ask", a_)
                     if pick:
                         log(f"эфир: «не спишь?» ({a_})")
-                        PLAYER.file(pick[1], a_)
+                        PLAYER.file(pick[1], a_, allow_engine_off=True)          # 29.11 (аудит B.5)
                         deck.on_air.add(a_)
                         CARE_WIN[0] = time.monotonic() + 20
                         CARE_WIN[1] = a_
@@ -5361,7 +6252,7 @@ def main(argv):
                 pick = line_of("care", "silence", a_)
                 if pick:
                     log(f"эфир: «не спишь?» — игрок молчит ({a_})")
-                    PLAYER.file(pick[1], a_)
+                    PLAYER.file(pick[1], a_, allow_engine_off=True)              # 29.11 (аудит B.5)
                     deck.on_air.add(a_)
                     next_at = max(next_at, driving_s + random.uniform(15, 30))
                     continue
@@ -5382,7 +6273,7 @@ def main(argv):
                         pick = line_of("bond", f"names_introduce__{a_}", a_)
                         if pick:
                             log(f"эфир: {a_} представляется полным именем (имя-награда)")
-                            PLAYER.file(pick[1], a_)
+                            PLAYER.file(pick[1], a_, allow_engine_off=True)      # 29.11 (аудит B.5)
                             deck.on_air.add(a_)
                             BONDS.mark_introduced(a_)
                             next_at = max(next_at, driving_s + random.uniform(15, 30))
@@ -5390,7 +6281,7 @@ def main(argv):
                     pick = line_of("bond", f"up{lv_}", a_)
                     if pick:
                         log(f"эфир: {a_} — переход дружбы (up{lv_})")
-                        PLAYER.file(pick[1], a_)
+                        PLAYER.file(pick[1], a_, allow_engine_off=True)          # 29.11 (аудит B.5)
                         deck.on_air.add(a_)
                         next_at = max(next_at, driving_s + random.uniform(15, 30))
                         # следом — самопредставление с переходом в «приятель» (если ещё не представлялся)
@@ -5405,7 +6296,7 @@ def main(argv):
                 mk = line_of("mood_mark", mood_, a_) if BONDS else None
                 if mk and (world is None or a_ in world.inside):
                     log(f"эфир: маркер настроения {mood_} ({a_})")
-                    PLAYER.file(mk[1], a_)
+                    PLAYER.file(mk[1], a_, allow_engine_off=True)                # 29.11 (аудит B.5)
                     deck.on_air.add(a_)
                     next_at = max(next_at, driving_s + random.uniform(12, 25))
                     continue
@@ -5460,25 +6351,23 @@ def main(argv):
                 req, STREAM_TRAY_REQ[0] = STREAM_TRAY_REQ[0], None
             if req is not None:
                 op._stream_toggle(req, source="трей")
+            # 29.11 (аудит B.2): заявка тумблера оверлея — применяет ГЛАВНЫЙ ЦИКЛ, тред трея OVERLAY не трогает
+            with _OVERLAY_TRAY_LOCK:
+                oreq, OVERLAY_TRAY_REQ[0] = OVERLAY_TRAY_REQ[0], None
+            if oreq is not None:
+                overlay_set(oreq)
             # 19.11: фронт включения режима стрима — планируем голосовые бухгалтерии
             if STREAM_ON[0] != stream_was_on:
                 stream_was_on = STREAM_ON[0]
                 if STREAM_ON[0]:
                     if cfg.get("stream_greet_pilot") and reaction_pool("buh", "stream_greet"):
-                        buh_q.append((time.monotonic() + random.uniform(60, 120), "stream_greet"))
+                        buh_add(time.monotonic() + random.uniform(60, 120), "stream_greet")
                     if cfg.get("stream_news_pilot"):
                         # новости — после приветствия (не раньше 2-3 мин после включения)
                         stream_news_at = time.monotonic() + random.uniform(120, 180)
                     if cfg.get("stream_viewers_pilot"):
-                        streampeek.session_start()   # новая сессия стрима: рекорд/фишка заново, зерно свежее
-                        next_viewers_poll = time.monotonic() + 60.0
-                    if len(buh_q) > 1:
-                        # дедуп по kind, как у штрафов/доставок: одинаковые голосовые не копятся
-                        seen_k, ded = set(), []
-                        for q in sorted(buh_q, key=lambda q: q[0]):
-                            if q[1] not in seen_k:
-                                seen_k.add(q[1]); ded.append(q)
-                        buh_q[:] = ded
+                        # 29.11 (аудит B.6): session_start и таймеры первых тиков — в сетевом потоке
+                        net_req.put("session_start")
             # 19.11 (stream_news_pilot): в режиме стрима каждые 15-25 мин одна новость; каждая реплика —
             # раз за сессию (STREAM_NEWS_USED), пул иссяк — больше не звоним
             if (stream_news_at is not None and STREAM_ON[0] and cfg.get("stream_news_pilot")
@@ -5488,89 +6377,46 @@ def main(argv):
                         if str(x[1]) not in STREAM_NEWS_USED]
                 if pool:
                     stream_news_at = time.monotonic() + random.uniform(900, 1500)
-                    buh_q.append((time.monotonic() + random.uniform(5, 15), "stream_news"))
+                    buh_add(time.monotonic() + random.uniform(5, 15), "stream_news")
                 else:
                     stream_news_at = float("inf")
-            # 19.11 (stream_viewers_pilot): опрос зрителей раз в POLL_EVERY_S, ТОЛЬКО в режиме стримера
-            # (иначе не зовём — сеть не трогаем; пауза игры просто откладывает следующий тик);
-            # событие -> голосовое бухгалтерии из пула buh/viewers (категория, без цифр)
-            if (STREAM_ON[0] and cfg.get("stream_viewers_pilot") and now >= next_viewers_poll):
-                next_viewers_poll = now + streampeek.POLL_EVERY_S
-                kind = streampeek.tick(log=log)
-                if kind and reaction_pool("buh", f"viewers__{kind}"):   # вложенные пулы плоские: viewers__zero
-                    buh_q.append((now + random.uniform(5, 15), f"viewers__{kind}"))
-                    if len(buh_q) > 1:
-                        seen_k, ded = set(), []
-                        for q in sorted(buh_q, key=lambda q: q[0]):
-                            if q[1] not in seen_k:
-                                seen_k.add(q[1]); ded.append(q)
-                        buh_q[:] = ded
-            # 19.11: чат (liveChatMessages = 5 ед. квоты; ~300 ед./час, в бюджете 10 000/сутки),
-            # подписчики и super chat — по своим интервалам, все только в режиме стримера
-            if (STREAM_ON[0] and cfg.get("stream_viewers_pilot") and now >= next_chat_poll):
-                next_chat_poll = now + streampeek.CHAT_POLL_EVERY_S
-                kind = streampeek.chat_tick(now=now, log=log)
-                if kind and reaction_pool("buh", f"chat__{kind}"):
-                    buh_q.append((now + random.uniform(5, 15), f"chat__{kind}"))
-            if (STREAM_ON[0] and cfg.get("stream_viewers_pilot") and now >= next_subs_poll):
-                next_subs_poll = now + streampeek.SUBS_POLL_EVERY_S
-                kind = streampeek.subs_tick(now=now, log=log)
-                if kind and reaction_pool("buh", "subs"):
-                    buh_q.append((now + random.uniform(5, 15), "subs"))
-            if (STREAM_ON[0] and cfg.get("stream_viewers_pilot") and now >= next_sc_poll):
-                next_sc_poll = now + streampeek.SUPERCHAT_POLL_EVERY_S
-                kind = streampeek.superchat_tick(now=now, log=log)
-                if kind and reaction_pool("buh", "superchat"):
-                    buh_q.append((now + random.uniform(5, 15), "superchat"))
-            # 19.11 (stream_donate_pitch_pilot): питч донатов — решения в модуле (заслон 15-18 мин,
-            # «щедрость глушит economy»), здесь только постановка голосового
-            if (STREAM_ON[0] and cfg.get("stream_donate_pitch_pilot") and now >= next_pitch_poll):
-                next_pitch_poll = now + 60.0
-                kind = streampeek.pitch_tick(now=now, log=log)
-                if kind and reaction_pool("buh", f"donate_pitch__{kind}"):
-                    buh_q.append((now + random.uniform(5, 15), f"donate_pitch__{kind}"))
-            # 19.11 (donation_pilot): фоновый опрос донатов раз в 15-20 с; новый донат -> голосовое бухгалтерии.
-            # 20.11 (стрим #11): DA режет зарубежные IP (SSLError EOF под VPN) — при сбое бэкофф
-            # 30 с * 2^n (потолок 15 мин), понятная причина в лог один раз; при живой сети сброс
-            if cfg.get("donation_pilot") and now >= next_donations_poll:
-                fresh_donations = donations_poll(log)
-                if fresh_donations is None:
-                    da_fails += 1
-                    wait = min(30.0 * (2 ** min(da_fails, 5)), 900.0)
-                    next_donations_poll = now + wait
-                    if da_fails == 1 or da_fails % 10 == 0:
-                        log(f"донаты: DonationAlerts не отвечает (часто режет зарубежный IP/VPN) — "
-                            f"повтор через {wait:.0f} с")
-                else:
-                    if da_fails:
-                        log(f"донаты: опрос восстановился после {da_fails} сбоев")
-                    da_fails = 0
-                    next_donations_poll = now + random.uniform(15, 20)
-                if fresh_donations:
-                    streampeek.note_donation(now)   # 19.11: метка для after_donation-питча
-                if fresh_donations and reaction_pool("buh", "donation"):
-                    buh_q.append((now + random.uniform(30, 90), "donation"))
-                    if len(buh_q) > 1:
-                        seen_k, ded = set(), []
-                        for q in sorted(buh_q, key=lambda q: q[0]):
-                            if q[1] not in seen_k:
-                                seen_k.add(q[1]); ded.append(q)
-                        buh_q[:] = ded
+            # 29.11 (аудит B.6): сами опросы (зрители/чат/подписчики/superchat/питч/донаты) выполняет
+            # фоновый _net_worker — здесь только НЕБЛОКИРУЮЩИЙ разбор готовых событий (reaction_pool
+            # и очередь трогаем по-прежнему из главного потока); сеть главный цикл больше не ждёт
+            while True:
+                try:
+                    kind, d_lo, d_hi = net_q.get_nowait()
+                except _queue_mod.Empty:
+                    break
+                if reaction_pool("buh", kind):       # вложенные пулы плоские: viewers__zero и т.п.
+                    buh_add(now + random.uniform(d_lo, d_hi), kind)
+            # the accountant's voice message (phone, not CB): plays while the game runs, after the delay
             if buh_q and st in ("driving", "engine_off") and not op.pending and time.monotonic() >= buh_q[0][0]:
                 _, kind = buh_q.pop(0)
                 pool = reaction_pool("buh", kind) or reaction_pool("buh", "generic")
                 if pool:
-                    pool = [x for x in pool if str(x[1]) not in STREAM_NEWS_USED] or pool
-                    actor, wav = random.choice(fresh_first(pool))
+                    if kind == "stream_news":
+                        unused = [x for x in pool if str(x[1]) not in STREAM_NEWS_USED] or pool
+                    else:
+                        # 01.12 (стрим #21, заметка #2): без повторов на всю сессию по kind; пул иссяк —
+                        # сброс цикла, и первой не звучит последняя wav (BUH_LAST — стык цикла без дубля)
+                        unused = [x for x in pool if str(x[1]) not in BUH_USED.get(kind, set())]
+                        if not unused:
+                            BUH_USED[kind] = set()
+                            unused = [x for x in pool if str(x[1]) != BUH_LAST.get(kind)] or pool
+                    actor, wav = random.choice(fresh_first(unused))
                     heard(wav)
                     if kind == "stream_news":
                         STREAM_NEWS_USED.add(str(wav))   # 19.11: каждая новость — раз за сессию
+                    else:
+                        BUH_USED.setdefault(kind, set()).add(str(wav))
+                        BUH_LAST[kind] = str(wav)
                     log(f"голосовое от бухгалтерии: {kind}")
                     ping = snd(FX / "phone_ping.wav")
                     if ping.exists():
-                        PLAYER.file(ping)
-                        PLAYER.idle(0.6)
-                    PLAYER.file(wav)
+                        PLAYER.file(ping, allow_engine_off=True)         # 29.11 (аудит B.5)
+                        PLAYER.idle(0.6, allow_engine_off=True)
+                    PLAYER.file(wav, allow_engine_off=True)
                     next_at = max(next_at, driving_s + 30)
                 continue
             if st != "driving" or op.pending:
@@ -5642,8 +6488,12 @@ def main(argv):
                 if world:                                 # 23.11: метка «наши говорили» для вентиля — РЕАЛЬНЫЕ секунды
                     foreign_valve["last_our_s"] = time.monotonic()
             quiet_drive += dt
-            if quiet_drive > max_silence:
-                quiet_drive = max_silence - 75                   # look again in 75 s
+            # 01.12: порог каждый тик — явный max_silence_s из config.json в приоритете, иначе уровень «Эфир»;
+            # вычисляем здесь, а не до цикла: переключение уровня в трее меняет порог сразу
+            cur_max_silence = float(cfg["max_silence_s"]) if cfg.get("max_silence_s") is not None \
+                else float(cfg.get("air_max_silence_s", 240))
+            if quiet_drive > cur_max_silence:
+                quiet_drive = cur_max_silence - 75                   # look again in 75 s
                 if world and world.inside:
                     log("сторож тишины: в зоне есть люди — пусть говорят")
                     next_at = min(next_at, driving_s)
@@ -5724,7 +6574,7 @@ def main(argv):
                         actor, wav = random.choice(fresh_first(pool))
                         heard(wav)
                         x, sr = sf.read(wav, dtype="float32")
-                        tmp = ROOT / "_foreign.wav"
+                        tmp = _tmp_wav("_foreign.wav")   # 29.11 (аудит A.11): %TEMP%\kanal15, не ROOT
                         # 28.11 вечер (решение Шефа по разбору стрима #19): дистанция degrade
                         # сужена до 0.3–0.6 — проезжий слышнее, помех и выпадений меньше
                         sf.write(tmp, degrade(x, sr, random.uniform(0.3, 0.6)), sr)
@@ -5732,7 +6582,7 @@ def main(argv):
                         if OVERLAY:
                             # 23.11 (стрим #14): субтитр = русский перевод реплики (поле "ru"), как в foreign_reply,
                             # а не безликое «говорит по-фински»; actor из пула foreign — x_<lang>
-                            OVERLAY.said(_rel(wav), actor)
+                            OVERLAY.said(_rel(wav), actor, len(x) / sr if sr else None)
                         PLAYER.file(tmp)
                         FOREIGN_LAST[:] = [lang, time.monotonic(), 0]
                         foreign_valve_note_play(foreign_valve, time.monotonic(), lang)
@@ -5751,8 +6601,13 @@ def main(argv):
                     import ads
                     if not ads._state["_inited"]:
                         ads.init(world.cities)
-                    air_busy = bool(op.pending or op.waiting or PLAYER.playing or ptt.down)
-                    ads.tick(time.monotonic(), world.px, world.pz, world.pspeed, True, air_busy)
+                    # 29.11 (аудит B.7): тик рекламы — раз в ~1.0 с, не 20 Гц (иначе ~72k событий/час
+                    # в журнал и полный обход 397 городов каждые 50 мс)
+                    _now_ads = time.monotonic()
+                    if _now_ads - last_ads_tick >= 1.0:
+                        last_ads_tick = _now_ads
+                        air_busy = bool(op.pending or op.waiting or PLAYER.playing or ptt.down)
+                        ads.tick(_now_ads, world.px, world.pz, world.pspeed, True, air_busy)
                 except Exception as e:
                     log(f"ads: {e!r}")
 
@@ -5828,7 +6683,7 @@ if __name__ == "__main__":
                 f.write(f"\n{datetime.now():%Y-%m-%d %H:%M:%S}\n{tb}")
         except OSError:
             pass
-        if sys.stdout is None:
+        if WINDOWLESS:                 # 29.11 (аудит B.1): иначе уходит в else: raise — английский «Failed to execute script»
             ctypes.windll.user32.MessageBoxW(None, "«Канал 15» не запустился:\n\n" + tb.strip().splitlines()[-1] +
                                              f"\n\nПодробности: {ROOT / 'crash.log'}", "Канал 15", 0x10)
         else:

@@ -12,6 +12,7 @@
 """
 import json
 import re
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,7 +80,7 @@ def main():
 
     note = f"""---
 tags: [канон]
-обновлено: 2026-11-11
+обновлено: {date.today().isoformat()}
 ---
 
 # Граф знакомств
@@ -124,7 +125,7 @@ tags: [канон]
         l_list = [(b, desc.get(frozenset((RU[a], RU[b])))) for b in ORDER if mine.get(b) == "Л"]
         e_list = [b for b in ORDER if mine.get(b) == "Э"]
         lines = ["## Связи", "",
-                 f"Граф знакомств: [[Граф знакомств]]. Л — лично, Э — заочно по эфиру.", ""]
+                 "Граф знакомств: [[Граф знакомств]]. Л — лично, Э — заочно по эфиру.", ""]
         if l_list:
             lines.append("**Лично (Л):**")
             for b, d in l_list:

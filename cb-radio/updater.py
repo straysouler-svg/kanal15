@@ -23,7 +23,10 @@ PUBLIC_KEY = "1b4d3f6abe5bf516a16a51c86a881e7a4556af50b10de03a71f39dd7746170d0" 
 UA = "Kanal15-Radio-Updater"
 MANAGED = ("app/", "audio/", "music/", "ads/", "phrases/", "map/", "installer/", "README.md", "CHANGELOG.md", "CREDITS.md",
            "version.json")
-NEVER = ("config.json", "state.json", "world_state.json", "install.json")
+# 29.11 (аудит A.5): map/hazards.json (+.bak) — «народная карта» камер, пишется world.py в map/:
+# обновление не должно её ни затирать, ни удалять
+NEVER = ("config.json", "state.json", "world_state.json", "install.json",
+         "map/hazards.json", "map/hazards.json.bak")
 
 
 def _get(url, timeout=30):
@@ -140,6 +143,7 @@ class Updater:
 
     # ---------------------------------------------------------------- public
     def start(self, first_delay=60, every=6 * 3600):
+        self._cleanup_installers()           # 29.11 (аудит B.22): старт после установки — старые installer_*.exe с диска
         if not self.enabled:
             self.status = "выключено (сборка без обновлений)"
             return
@@ -178,16 +182,47 @@ class Updater:
         return self.status
 
     # ---------------------------------------------------------------- installer (a new base: exe/_internal changed)
+    def _cleanup_installers(self, keep=None):
+        """29.11 (аудит B.22): скачанные установщики (~1.2 ГБ каждый) не копим на диске пользователя.
+        Удаляем update/installer_*.exe старше текущей версии (обновление уже поставлено), кроме keep —
+        только что скачанного (ещё не запускался)."""
+        try:
+            files = list((self.root / "update").glob("installer_*.exe"))
+        except OSError:
+            return
+        for f in files:
+            if keep is not None and f.name == keep.name:
+                continue
+            ver = f.stem[len("installer_v"):] if f.stem.startswith("installer_v") else ""
+            if ver and not _ver_leq(ver, self.version):
+                continue                     # установщик НОВЕЕ текущей версии — ещё не запускался, оставляем
+            try:
+                f.unlink()
+                self.log(f"обновления: удалён старый установщик {f.name}")
+            except OSError:
+                pass
+
     def _stage_installer(self, ver, url, want_hash):
-        """Скачивание установщика целиком: сначала в .part, сверка sha256, потом rename (атомарно на одном диске)."""
+        """Скачивание установщика ПОТОКОВО (29.11, аудит A.5): чанки по 1 МБ сразу на диск с
+        инкрементальным sha256 — ~1.2 ГБ целиком в RAM не поднимаем. Сначала в .part, сверка
+        sha256, потом rename (атомарно на одном диске)."""
         dst = self.root / "update" / f"installer_v{ver}.exe"
         dst.parent.mkdir(parents=True, exist_ok=True)
         part = dst.parent / (dst.name + ".part")
-        part.write_bytes(_get(url, timeout=600))
-        if sha256_file(part) != want_hash:
+        h = hashlib.sha256()
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=600) as r, open(part, "wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                h.update(chunk)
+                f.write(chunk)
+        if h.hexdigest() != want_hash:
             part.unlink()
             raise ValueError("хеш установщика не сошёлся")
         part.replace(dst)
+        self._cleanup_installers(keep=dst)     # старые установщики прошлых версий — с диска
         self.installer_file = dst
         self.log(f"обновления: установщик версии {ver} скачан и проверен ({dst.name})")
 
@@ -234,7 +269,8 @@ class Updater:
         need = [rel for rel, (h, size) in want.items()
                 if not any(rel.startswith(n) or rel == n for n in NEVER)
                 and (rel not in have or have[rel].stat().st_size != size or sha256_file(have[rel]) != h)]
-        delete = [rel for rel in have if rel not in want and any(rel.startswith(d) for d in m.get("managed", MANAGED))]
+        delete = [rel for rel in have if rel not in want and any(rel.startswith(d) for d in m.get("managed", MANAGED))
+                  and not any(rel.startswith(n) or rel == n for n in NEVER)]   # 29.11 (аудит A.5): NEVER и при удалении
         total = sum(want[r][1] for r in need)
         self.log(f"обновления: {self.version} -> {ver}: качаю {len(need)} файлов ({total / 1e6:.1f} МБ), удалить {len(delete)}")
         for rel in need:

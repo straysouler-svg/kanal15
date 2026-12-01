@@ -25,10 +25,11 @@ import numpy as np
 import soundfile as sf
 from scipy.signal import butter, lfilter, sosfilt
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 SR = 16000                    # CB-моно: узкий диапазон, почти не грузит ЦП (ТЗ)
 FX = ROOT / "audio" / "fx"
-sys.path.insert(0, str(ROOT / "tools"))
+if (ROOT / "tools").is_dir():   # 29.11 (аудит A.2): в frozen tools/ нет — cab.py лежит рядом в app/ (на sys.path)
+    sys.path.insert(0, str(ROOT / "tools"))
 import cab  # noqa: E402  чистый numpy/scipy, без torch
 
 _profiles = None

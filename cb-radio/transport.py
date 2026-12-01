@@ -97,6 +97,25 @@ class BadEvent(ValueError):
     """Событие не прошло проверку — причина в тексте исключения."""
 
 
+class _BadList:
+    """Список битых строк, разделяемый потоками (_LineConn._read пишет, Host/Guest.poll забирает) —
+    под локом (29.11, аудит B.20): раньше читался/очищался между потоками без синхронизации."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._items = []
+
+    def append(self, item):
+        with self._lock:
+            self._items.append(item)
+
+    def drain(self):
+        """Забрать всё накопившееся и очистить (атомарно)."""
+        with self._lock:
+            out, self._items = self._items, []
+            return out
+
+
 def _is_absolute(p):
     return PurePosixPath(p).is_absolute() or PureWindowsPath(p).is_absolute() or \
         bool(PureWindowsPath(p).drive)
@@ -150,11 +169,16 @@ class _LineConn:
     """Одно соединение: приём построчного JSON в потоке, отправка с локом. Битые строки —
     в self.bad (их забирает владелец для журнала), соединение при этом живёт."""
 
-    def __init__(self, sock, on_bad, initial=b""):
+    def __init__(self, sock, on_bad, initial=b"", inbox=None, path_ok=None):
         self.sock = sock
         self.lock = threading.Lock()
-        self.inbox, self.bad = queue.Queue(), on_bad
+        # 29.11 (аудит B.20): inbox и path_ok — ДО старта потока _read, иначе первые кадры
+        # уходили во временную очередь мимо path_ok (хозяин/гость присваивали их после создания)
+        self.inbox = inbox if inbox is not None else queue.Queue()
+        self.bad = on_bad
+        self.path_ok = path_ok
         self.alive = True
+        self.notified_down = False   # 29.11 (аудит B.20): on_guest(False) — однократно
         self._buf = initial
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -190,8 +214,6 @@ class _LineConn:
         except BadEvent as e:
             self.bad.append(f"{e}: {line[:80]!r}".encode("utf-8", "replace"))
 
-    path_ok = None     # класс-атрибут; экземпляр может переопределить до приёма (хозяин не проверяет пути)
-
     def send(self, ev):
         data = json.dumps(ev, ensure_ascii=False).encode("utf-8") + b"\n"
         if len(data) > MAX_MSG_BYTES:
@@ -225,7 +247,7 @@ class Host:
         self.on_guest = on_guest       # callable(connected: bool)
         self.on_warn = on_warn         # callable(строка): отказ пина, расхождение mhash
         self.inbox = queue.Queue()
-        self.bad = []
+        self.bad = _BadList()          # 29.11 (аудит B.20): разделяется с потоком _read — под локом
         self._conn = None
         self._closed = False
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -299,9 +321,7 @@ class Host:
             except OSError:
                 c.close()
                 continue
-            conn = _LineConn(c, self.bad, initial=buf)
-            conn.path_ok = self.path_ok
-            conn.inbox = self.inbox          # события — в общую очередь хозяина
+            conn = _LineConn(c, self.bad, initial=buf, inbox=self.inbox, path_ok=self.path_ok)
             old = self._conn
             self._conn = conn
             if old:
@@ -313,13 +333,20 @@ class Host:
         c = self._conn
         return bool(c and c.alive)
 
+    def _guest_down(self, conn):
+        """29.11 (аудит B.20): уведомление об отключении гостя — ОДНОКРАТНО на соединение
+        (раньше Host.poll дёргал on_guest(False) каждые 50 мс после обрыва)."""
+        if conn is not None and not conn.notified_down:
+            conn.notified_down = True
+            if self.on_guest:
+                self.on_guest(False)
+
     def send(self, ev):
         c = self._conn
         if not c or not c.alive:
             return False
         if not c.send(check_event(ev, None)):
-            if self.on_guest:
-                self.on_guest(False)
+            self._guest_down(c)
             return False
         return True
 
@@ -331,10 +358,10 @@ class Host:
                 evs.append(self.inbox.get_nowait())
             except queue.Empty:
                 break
-        bad = self.bad[:]                # список разделяется с живым соединением: копируем и чистим на месте
-        del self.bad[:]
-        if self._conn and not self._conn.alive and self.on_guest:
-            self.on_guest(False)
+        bad = self.bad.drain()           # список разделяется с живым соединением — забираем под локом
+        c = self._conn
+        if c and not c.alive:
+            self._guest_down(c)
         return evs, bad
 
     def close(self):
@@ -357,7 +384,7 @@ class Guest:
         self.on_link = on_link            # callable(connected: bool)
         self.on_warn = on_warn            # callable(строка): отказ, расхождение mhash
         self.inbox = queue.Queue()
-        self.bad = []
+        self.bad = _BadList()             # 29.11 (аудит B.20): разделяется с потоком _read — под локом
         self._conn = None
         self._closed = False
         self._next_try = 0.0
@@ -423,9 +450,7 @@ class Guest:
                     pass
                 continue
             self._backoff = BACKOFF_MIN_S      # взошло — пауза сброшена
-            conn = _LineConn(s, self.bad)
-            conn.path_ok = self.path_ok
-            conn.inbox = self.inbox          # события — в общую очередь гостя
+            conn = _LineConn(s, self.bad, inbox=self.inbox, path_ok=self.path_ok)
             self._conn = conn
             if self.on_link:
                 self.on_link(True)
@@ -447,8 +472,7 @@ class Guest:
                 evs.append(self.inbox.get_nowait())
             except queue.Empty:
                 break
-        bad = self.bad[:]
-        del self.bad[:]
+        bad = self.bad.drain()             # 29.11 (аудит B.20): атомарно, под локом
         return evs, bad
 
     def close(self):

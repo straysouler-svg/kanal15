@@ -24,7 +24,11 @@
 !/cb-radio/phrases/
 # личный локальный пул (Железяка) — не в git:
 /cb-radio/phrases/personal_local.json
+# слова-секреты тайника — локально, в git не идут (аудит B.22; файл на диске остаётся, git rm не делаем):
+/cb-radio/phrases/secrets_src.json
 !/cb-radio/tools/
+# приватные каналы личных сборок — локально, в git не идут (аудит B.3; шаблон — update_channels.example.json):
+/cb-radio/tools/update_channels.json
 !/cb-radio/tests/
 !/cb-radio/requirements.txt
 !/cb-radio/sim/
@@ -33,6 +37,8 @@
 !/cb-radio/map/
 /cb-radio/map/extracted/
 /cb-radio/map/*.log
+# рантайм-бэкап карты опасностей (пишется миром) — локально, не в git:
+/cb-radio/map/hazards.json.bak
 !/cb-radio/music/
 /cb-radio/music/*
 !/cb-radio/music/CREDITS.md

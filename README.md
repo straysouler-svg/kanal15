@@ -41,9 +41,10 @@
 
 ## Честно
 
-Голоса водителей — нейросетевые. Говорю прямо, скрывать нечего. Речь распознаётся локально —
+Голоса водителей — нейросетевые. Говорю прямо, скрывать нечего. Песни в кабинах — Google Lyria и
+ElevenLabs Music. Речь распознаётся локально —
 Whisper (MIT, OpenAI) и GigaAM v3 (MIT, © GigaChat Team / Сбер), рантайм sherpa-onnx — Apache-2.0 (k2-fsa);
-полный список — CREDITS.md в поставке. Проект бесплатный, делает один человек по вечерам, неделя разработки
+полный список — CREDITS.md в поставке (в репозитории — `cb-radio/music/CREDITS.md`). Проект бесплатный, делает один человек по вечерам, неделя разработки
 сменяется неделей разработки. Если «Канал 15» сделал ваш рейс теплее — ссылка на донат есть в меню программы,
 это самая прямая помощь.
 
@@ -64,10 +65,9 @@ Whisper (MIT, OpenAI) и GigaAM v3 (MIT, © GigaChat Team / Сбер), рант�
 ## Для разработчиков
 
 - `cb-radio/` — рация: `cb_radio.py` (эфир, тангента, ответы), `world.py` (живая трасса), `intents.py` (что сказал игрок),
-  `gamecheck.py`, `mic.py`, `tray.py`; тексты всех реплик — `phrases/level3_eleven.json`; персонажи — `CHARACTERS.md`.
+  `gamecheck.py`, `mic.py`, `tray.py`; тексты всех реплик — `phrases/level3_eleven.json`; персонажи — `cb-radio/CHARACTERS.md`.
 - `cb-radio/tools/` — озвучка (ElevenLabs, gpt-audio, XTTS), упаковка, сборка установщиков, версии.
 - `build/radio.spec` — сборка CB-Radio.exe (PyInstaller).
-- `promo/` — канал в Telegram (автопостинг), YouTube, шортсы.
 - `MODLOG.md` — журнал работ.
 
 Звук, модели, сборки и ключи в репозиторий не входят (см. `.gitignore`).

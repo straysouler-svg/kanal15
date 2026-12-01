@@ -22,6 +22,7 @@ said вверх; файл guest_say.txt остаётся как fallback.
 """
 
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -31,6 +32,19 @@ GUEST_PORT = 47821          # хозяин слушает здесь
 HOST = None                 # transport.Host, пока хозяин принимает гостя
 GUEST_LINK = None           # transport.Guest, пока эта рация — гость
 GUEST_PTT_DOWN = [False]    # тангента гостя у хозяина: эфир молчит, пока он говорит
+
+
+def _audio_root():
+    """Папка audio/ ЗАПУЩЕННОЙ рации (29.11, аудит A.13): в frozen __file__ указывает в app/
+    (app/audio нет — ложный mhash и ложное предупреждение о расхождении фраз). Берём AUDIO_ROOT
+    модуля рации (как guest_main), иначе frozen-aware ROOT."""
+    m = sys.modules.get("cb_radio") or sys.modules.get("__main__")
+    ar = getattr(m, "AUDIO_ROOT", None) if m is not None else None
+    if ar:
+        return Path(ar)
+    root = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) \
+        else Path(__file__).resolve().parent
+    return root / "audio"
 
 
 def convoy_cfg(cfg):
@@ -62,7 +76,7 @@ def host_start(port, log, cfg=None, on_guest=None):
             "подбор за секунды. Придумай длинный pin в config.json → convoy.pin")
     try:
         HOST = transport.Host(port, bind=cc["bind"], pin=cc["pin"],
-                              mhash=transport.audio_manifest_hash(Path(__file__).resolve().parent / "audio"),
+                              mhash=transport.audio_manifest_hash(_audio_root()),   # 29.11 (аудит A.13): frozen-aware
                               on_guest=on_guest, on_warn=log)
     except OSError as e:
         log(f"конвой: порт {port} не открылся ({e!r}) — гость не подключится")
@@ -203,6 +217,7 @@ def guest_main(radio, addr_port, pin=None):
                 if job in ears.results:
                     wait = None
                     text = ears.results.pop(job)
+                    ears.langs.pop(job, None)      # 29.11 (аудит A.7): язык чистим вместе с результатом
                     if text and GUEST_LINK.send({"e": "said", "t": text}):
                         log(f"тангента (гость): «{text[:60]}» -> хозяину")   # разметка «тангента»: _hide_speech скроет
                     elif text:

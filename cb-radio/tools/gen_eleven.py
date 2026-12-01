@@ -50,10 +50,13 @@ AUDITION = {
 }
 
 
-def tts(vid, text, model="eleven_v3", stability=0.5):
+def tts(vid, text, model="eleven_v3", stability=0.5, lang=None):
     global KEY
-    body = json.dumps({"text": text, "model_id": model,
-                       "voice_settings": {"stability": stability, "similarity_boost": 0.75}}).encode("utf-8")
+    payload = {"text": text, "model_id": model,
+               "voice_settings": {"stability": stability, "similarity_boost": 0.75}}
+    if lang and model != "eleven_multilingual_v2":   # 01.12: eleven_v3 принимает language_code; multilingual_v2 его отклоняет
+        payload["language_code"] = lang
+    body = json.dumps(payload).encode("utf-8")
 
     def make_req(key):
         return urllib.request.Request(API.format(vid=vid), data=body, method="POST",
@@ -236,7 +239,8 @@ def voice(a, text, rec=None):
     if a.get("engine") != "xtts":
         # подмена ударений для синтеза (тот же приём, что у клона; словари ElevenLabs
         # на нашем тарифе закрыты — permission pronunciation_dictionaries_write, тест 16.11)
-        mp3, x = tts(a["voice_id"], xtts_fix_stress(text), a.get("model", "eleven_v3"), a.get("stability", 0.5))
+        mp3, x = tts(a["voice_id"], xtts_fix_stress(text), a.get("model", "eleven_v3"), a.get("stability", 0.5),
+                     lang=a.get("lang", "ru"))        # 01.12: language_code для eleven_v3 (русские — "ru", x_* — свой язык)
         return mp3, x, len(text)
     import clone_xtts as cx
     v = a["voice"]

@@ -1,7 +1,7 @@
 """Living highway: every character drives his own route over a road network of the real cities;
 you hear only those within radio range. World units = ETS2 world meters (telemetry coordinates).
 
-Road network: each city (map/cities_full.json, 382 cities) is linked to its nearest neighbours (+ links that
+Road network: each city (map/cities_full.json, 397 cities) is linked to its nearest neighbours (+ links that
 join separate pieces, e.g. ferries). Drivers take jobs city -> city along the shortest path, rest on arrival,
 drive by their schedule on GAME time (Тень at night).
 
@@ -230,8 +230,13 @@ class World:
         return self.on_shift(d.schedule, self.hour)
 
     # ---------------------------------------------------------------- jobs
-    def _place_at_start(self, d):
-        d.x, d.z = self.roads.xz(d.route[0])
+    def _place_at_start(self, d, start=None):
+        # 29.11 (аудит B.17): маршрут может остаться пустым (10 попыток не нашли путь на малой карте
+        # после restrict_to) — раньше здесь был IndexError на d.route[0]; встаём на стартовый город
+        if d.route:
+            d.x, d.z = self.roads.xz(d.route[0])
+        elif start and start in self.cities:
+            d.x, d.z = self.roads.xz(start)
 
     def real_offer(self, near, max_from=40000, to_dir=None, lo=30000, hi=400000):
         """A real freight-market job (from the save) starting at / near city `near`:
@@ -265,7 +270,7 @@ class World:
             if q and len(p + q[1:]) > 1:
                 d.route, d.cargo = p + q[1:], off[2]
                 if d.x is None:
-                    self._place_at_start(d)
+                    self._place_at_start(d, start)
                 d.speed, d.companion = d.base_speed, False
                 self._maybe_post(d)
                 return
@@ -278,7 +283,7 @@ class World:
                 d.route = p
                 break
         if d.x is None:
-            self._place_at_start(d)
+            self._place_at_start(d, start)
         d.speed, d.companion = d.base_speed, False
         self._maybe_post(d)
 
@@ -395,10 +400,10 @@ class World:
     def _bond_meet_k(self, key):
         # 16.11 (просьба в эфире): недокачанные должны встречаться заметно чаще, но это множитель
         # к случайному выбору, а не очередь: незнакомый ~x2, знакомый ~x1.4, приятель ~x1.1, друг x1.
-        try:
-            from cb_radio import BONDS
-        except ImportError:
-            BONDS = None
+        # 29.11 (аудит B.4): НЕ `from cb_radio import BONDS` — в frozen/__main__ это создавало ВТОРОЙ
+        # инстанс cb_radio (с BONDS=None — повышенный шанс встреч незнакомцев отключался)
+        m = sys.modules.get("cb_radio") or sys.modules.get("__main__")
+        BONDS = getattr(m, "BONDS", None) if m is not None else None
         if not BONDS:
             return 1.0
         return (2.0, 1.4, 1.1, 1.0)[min(3, BONDS.level(key))]
@@ -639,8 +644,9 @@ class World:
         out = []
         for k, (x, z) in self.hired_pos.items():
             dist = math.hypot(x - self.px, z - self.pz)
-            if dist < self.range:
-                out.append((k, c.hired[k], dist))
+            h = c.hired.get(k)          # 29.11 (аудит B.16): уволенный в свежем сейве — без KeyError (кэш 20 с)
+            if h is not None and dist < self.range:
+                out.append((k, h, dist))
         return sorted(out, key=lambda t: t[2])
 
     def in_range(self):
@@ -706,8 +712,10 @@ class World:
     def add_fine(self, offence, x, z):
         """Your fine from telemetry: a camera stays on the 'people's map' for good, a police post for a while."""
         cam = "camera" in offence
+        # 29.11 (аудит B.17): до первого update() game_min is None — TypeError; считаем от нуля
+        now_gm = self.game_min if self.game_min is not None else 0.0
         h = {"kind": "camera" if cam else "police", "x": x, "z": z,
-             "until": None if cam else self.game_min + 120, "src": "fine:" + offence}
+             "until": None if cam else now_gm + 120, "src": "fine:" + offence}
         if cam and any(math.hypot(o["x"] - x, o["z"] - z) < 300 for o in self.hazards if o["kind"] == "camera"):
             return h
         self.hazards.append(h)
@@ -721,8 +729,10 @@ class World:
         if self.px is None:
             return None
         d = float(dist_m) if dist_m is not None else random.uniform(1000.0, 3000.0)
+        # 29.11 (аудит B.17): до первого update() game_min is None — TypeError; считаем от нуля
+        now_gm = self.game_min if self.game_min is not None else 0.0
         h = {"kind": "police", "x": self.px + self.hx * d, "z": self.pz + self.hz * d,
-             "until": self.game_min + random.uniform(60, 150), "src": "tip"}
+             "until": now_gm + random.uniform(60, 150), "src": "tip"}
         self.hazards.append(h)
         return h
 

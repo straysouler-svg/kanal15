@@ -89,7 +89,7 @@ def main():
         print("РАСХОЖДЕНИЯ МОДУЛЕЙ ПОСТАВКИ:")
         for p in problems:
             print("  -", p)
-        print("ЧИСТО" if False else "СТОП: правь manifest/код и перезапусти")
+        print("СТОП: правь manifest/код и перезапусти")
         return 1
     print(f"Чисто: {len(root_mods)} корневых + {len(tools_mods)} tools-модулей, "
           f"транзитивно проверено {len(seen)}; потребители синхронизированы")

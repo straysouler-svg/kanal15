@@ -17,15 +17,29 @@ REPORT_LINES = 4000
 _HIDE_RX = re.compile(r"«[^»]*»")
 
 
+def _mask_line(ln):
+    """Строка журнала без слов игрока: «…» в строках тангенты и голосовых заметок -> «(скрыто)».
+    29.11 (предрелизный аудит A.14): «заметка записана (не в эфир): «…»» раньше уходила в отчёт
+    открытым текстом — заметки маскируются наравне с тангентой."""
+    if ("тангента" in ln or "заметка записана" in ln) and "«" in ln:
+        return _HIDE_RX.sub("«(скрыто)»", ln)
+    return ln
+
+
+def mask_speech(data):
+    """-> bytes: весь текст журнала без слов игрока (для cb_radio_errors.log в отчёте — там тоже
+    бывают фразы игрока в «понимание речи»/intent-строках). Без обрезки по REPORT_LINES."""
+    return "\n".join(_mask_line(ln) for ln in data.decode("utf-8", "replace").splitlines()).encode("utf-8")
+
+
 def pick_log_fragment(data, hide_speech=False):
     """-> bytes: до REPORT_LINES самых свежих строк журнала в хронологическом порядке.
 
     Файл — append-only: свежие записи — ПОСЛЕДНИЕ физические строки (см. docstring модуля).
     Возвращаемые строки идут от более старых к более новым; переворот не нужен.
-    hide_speech: фразы игрока в строках «тангента: «…»» заменены на «(скрыто)» — радио не отправляет
-    слова игрока без его явного согласия."""
+    hide_speech: фразы игрока в строках «тангента: «…»» и «заметка записана …: «…»» заменены на
+    «(скрыто)» — радио не отправляет слова игрока без его явного согласия."""
     lines = data.decode("utf-8", "replace").splitlines()[-REPORT_LINES:]
     if hide_speech:
-        lines = [_HIDE_RX.sub("«(скрыто)»", ln) if "тангента" in ln and "«" in ln else ln
-                 for ln in lines]
+        lines = [_mask_line(ln) for ln in lines]
     return "\n".join(lines).encode("utf-8")

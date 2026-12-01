@@ -1,0 +1,15 @@
+{
+ "_comment": "30.11 (стрим #20, «Показент.»): «Пока.» без имени сразу после отъезда собеседника (<120 с) — отвечает САМ уехавший («отвечает дальний», grace), а не ближний; ближний (Ковбой, place держит его в зоне) при этом НЕ подписывается с эфира (шаг bahti_alive: ответил бы «пока» — ушёл бы в off_until и на «как слышно» молчал; вопрос — radio_check, не how_are_you: в пуле how_are_you Ковбоя лежит канон-стоп «пахтакор», правило 9). До фикса: окно 25 с + требование a in allowed -> bye уехавшему student уходило bahti.",
+ "steps": [
+  {"id": "summon_bahti", "summon": "bahti"},
+  {"id": "ask_student", "summon": "student", "who": "student", "q": true,
+   "text": "Студент, как дела?"},
+  {"id": "student_left", "banish": "student"},
+  {"id": "bahti_stay", "place": {"bahti": 300}},
+  {"id": "bye_gone", "who": "student", "expect_rel": "reactions/intent/bye",
+   "text": "Пока."},
+  {"id": "bahti_alive", "who": "bahti", "q": true, "expect_answer": true,
+   "expect_rel": "reactions/intent/radio_check",
+   "text": "Ковбой, как меня слышно?"}
+ ]
+}

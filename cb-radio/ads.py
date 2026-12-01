@@ -22,6 +22,7 @@ import json
 import random
 import sys
 import threading
+from collections import deque
 from pathlib import Path
 
 # 28.11 (баг 1.42: реклама молчала в релизных exe): в frozen-раскладке код лежит в app/*.py
@@ -52,7 +53,8 @@ _state = {"cafes": None, "cities": None, "radius": RADIUS_M, "play_fn": None,
           "queued": None,         # D2: одна ждущая реклама (n кафе)
           "_playing": False,      # 27.11: играет напрямую через sd.play (мимо PLAYER) — пауза обрывает;
                                   # 28.11: сбрасывается по таймеру длительности, когда реклама доиграла сама
-          "events": [], "_inited": False, "disabled": False}
+          "events": deque(maxlen=200), "_inited": False, "disabled": False}
+          # 29.11 (аудит B.7): журнал событий ограничен — при 20 Гц тиков в зоне кафе копились ~72k записей/час
 
 
 def log(msg):
@@ -113,8 +115,10 @@ def stop():
 def reset():
     """Для стенда: чистое состояние вентиля."""
     with _lock:
-        for k in ("played_at", "inside", "play_log", "events"):
-            _state[k] = set() if k == "inside" else ([] if k in ("play_log", "events") else {})
+        _state["played_at"] = {}
+        _state["inside"] = set()
+        _state["play_log"] = []
+        _state["events"] = deque(maxlen=200)     # 29.11 (аудит B.7): ограниченный журнал (как в _state выше)
         _state["next_allowed"], _state["queued"] = 0.0, None
         _state["_playing"] = False
 
@@ -143,9 +147,18 @@ def _default_play(path):
         return 0.0
     vol = 0.0 if getattr(m, "TRAY_STATE", {}).get("muted") else float((player.cfg or {}).get("volume", 0.8))
     x, sr = sf.read(path, dtype="float32")
-    sd.play(x * vol, sr, device=(player.cfg or {}).get("device"))
+    dev = (player.cfg or {}).get("device")
+    try:
+        sd.play(x * vol, sr, device=dev)
+    except Exception:
+        if dev is None:
+            raise
+        # 29.11 (аудит A.8): явное устройство отвалилось — один fallback на устройство по умолчанию
+        log(f"устройство {dev!r} не играет — fallback на устройство по умолчанию")
+        sd.play(x * vol, sr, device=None)
     sec = len(x) / sr
-    _arm_finished(sec)
+    if sec > 0:
+        _arm_finished(sec)
     return sec                # 28.11: длительность — в overlay (kind 'ad' живёт ровно столько)
 
 
@@ -233,21 +246,26 @@ def tick(now, px, pz, speed_m_s, driving, air_busy):
             res = st["play_fn"](path)
             dur = res if isinstance(res, (int, float)) else None
         except Exception as e:
-            st["disabled"] = True
-            log(f"выключен ({e!r}) — дальше без рекламы")
+            # 29.11 (аудит B.7): разовый сбой sd.play больше НЕ выключает модуль навсегда (disabled=True
+            # до перезапуска) — пропускаем ход с паузой, следующая попытка через минуту
+            st["next_allowed"] = now + 60.0
+            log(f"сбой воспроизведения ({e!r}) — повтор через минуту")
             return
-        st["_playing"] = True
         st["play_log"] = log_hour + [now]
         st["played_at"][n] = now
         st["next_allowed"] = now + max(MIN_GAP_S, random.uniform(*CADENCE_S))
         _event(f"ЭФИР:{n}")
         log(f"эфир: местная реклама ({ru}, {dc / 1000:.1f} км, в зоне {len(cand)})")
-        try:                    # 28.11: строка рекламы в оверлей (kind 'ad') — раньше шла мимо (см. докстринг).
-            # Текст на щите — РУССКИЙ ПЕРЕВОД ролика (поле rus из cafes.json, мерж ads_150.json):
-            # ролик звучит на языке страны, зритель читает перевод. Нет rus — fallback на head.
-            ov = getattr(_radio_mod(), "OVERLAY", None)
-            if ov is not None:
-                cafe = next((c for c in st["cafes"] if c["n"] == n), None) or {}
-                ov.ad(cafe.get("rus") or cafe.get("head") or ru, dur)
-        except Exception:
-            pass
+        if dur and dur > 0:
+            # 29.11 (аудит B.7): _playing и щит — только при реальном звуке; при player None (dur 0.0)
+            # раньше вставали _playing=True без таймера сброса и щит на 0.0 с
+            st["_playing"] = True
+            try:                    # 28.11: строка рекламы в оверлей (kind 'ad') — раньше шла мимо (см. докстринг).
+                # Текст на щите — РУССКИЙ ПЕРЕВОД ролика (поле rus из cafes.json, мерж ads_150.json):
+                # ролик звучит на языке страны, зритель читает перевод. Нет rus — fallback на head.
+                ov = getattr(_radio_mod(), "OVERLAY", None)
+                if ov is not None:
+                    cafe = next((c for c in st["cafes"] if c["n"] == n), None) or {}
+                    ov.ad(cafe.get("rus") or cafe.get("head") or ru, dur)
+            except Exception:
+                pass

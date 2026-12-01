@@ -217,6 +217,8 @@ class Wizard:
         self.run_after = tk.BooleanVar(value=True)
         self.pages = [self.p_welcome, self.p_folder, self.p_install, self.p_plugin, self.p_ptt, self.p_mic, self.p_finish]
         self.mic_stream = None
+        self.ptt_listeners = []                       # активные pynput-слушатели кнопки рации (аудит B.15)
+        self.installing = False                       # идёт распаковка: [X]/«Отмена» заблокированы (аудит B.15)
         self.i = 0
         root.protocol("WM_DELETE_WINDOW", self.cancel)
         self.play()
@@ -278,6 +280,7 @@ class Wizard:
         self._on_next = None
         if hook and hook() is False:
             return
+        self._ptt_stop_listeners()                    # уходим со страницы кнопки — слушатели не живут дальше
         if self.i < len(self.pages) - 1:
             self.i += 1
             self.show()
@@ -286,11 +289,18 @@ class Wizard:
 
     def back(self):
         self._mic_close()
+        self._ptt_stop_listeners()                    # «Назад» со страницы кнопки — слушатели гасим (аудит B.15)
         if self.i > 0:
             self.i -= 1
             self.show()
 
     def cancel(self):
+        if self.installing:
+            # 29.11 (аудит B.15): [X] во время распаковки оставлял полураспакованную папку — закрытие блокируем
+            tk.messagebox.showinfo("Канал 15", "Идёт установка файлов. Дождитесь окончания распаковки — "
+                                              "закрыть мастер можно будет сразу после неё.", parent=self.root)
+            return
+        self._ptt_stop_listeners()
         if self.i == len(self.pages) - 1 or self.app is None or tk.messagebox.askyesno(
                 "Канал 15", "Прервать настройку? Программа уже установлена, плагин и кнопку можно настроить "
                             "позже, запустив установщик ещё раз.", parent=self.root):
@@ -345,6 +355,7 @@ class Wizard:
         self.file_lab = self.text("", fg=GREY, font=F_SMALL)
         self.buttons(back=False, nxt_on=False, cancel=False)
         self._watch_t = time.monotonic()
+        self.installing = True                        # до конца _extract [X]/«Отмена» заблокированы (аудит B.15)
         threading.Thread(target=self._extract, args=(Path(self.dir.get()),), daemon=True).start()
         self._watchdog()
 
@@ -392,7 +403,8 @@ class Wizard:
             slog(f"файлы распакованы: {len(items)}")
             self.ui(lambda: (self.status.config(text="Создаю ярлыки…"), self.file_lab.config(text="")))
             keep = dst.parent / "CB-Radio-настройки" / "config.json"      # kept by the uninstaller last time
-            if keep.exists():
+            # 29.11 (аудит B.15): резерв — ТОЛЬКО если своего config.json ещё нет (переустановка не затирает живой)
+            if keep.exists() and not (dst / "config.json").exists():
                 shutil.copy2(keep, dst / "config.json")
             exe = dst / "CB-Radio.exe"
             desc = "Канал 15 — мультиплеер для интровертов (рация для ETS2)"
@@ -404,9 +416,11 @@ class Wizard:
             register_uninstall(dst, total / 1024)
             slog("установлено")
             self.app = dst
+            self.installing = False                   # распаковка закончилась — [X] снова работает
             self.ui(self._installed)
         except Exception as e:  # noqa: BLE001
             slog(f"ошибка установки: {e!r}")
+            self.installing = False                   # поток завершился (с ошибкой) — закрытие не блокируем
             message = f"Не получилось: {e}"     # 19.11 (стабилизация, P0-1): e живёт только внутри except —
             self.ui(lambda text=message: (self.status.config(text=text, fg="#b00000"),
                              self.buttons(back=True, nxt_on=False)))
@@ -559,29 +573,55 @@ class Wizard:
         self._ptt_reset()
 
     def _cfg(self):
+        # 29.11 (аудит B.15): utf-8-sig — BOM в config.json раньше давал {} и конфиг затирался при сохранении
         try:
-            return json.loads((self.app / "config.json").read_text(encoding="utf-8"))
+            return json.loads((self.app / "config.json").read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             return {}
 
+    def _cfg_for_save(self):
+        """Конфиг для перезаписи. None = файл есть, но не читается: затирать его молча нельзя (аудит B.15)."""
+        cfg_f = self.app / "config.json"
+        if not cfg_f.exists():
+            return {}
+        try:
+            return json.loads(cfg_f.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as e:
+            slog(f"config.json не читается ({e!r}) — сохранение отменено, файл не тронут")
+            return None
+
+    def _ptt_stop_listeners(self):
+        """Гасим ВСЕ слушатели кнопки (pynput: клавиатура + мышь). Вызывается при «Ещё раз», «Назад»,
+        «Далее», закрытии окна и после выбора — фоновые потоки pynput не переживают страницу (аудит B.15)."""
+        listeners, self.ptt_listeners = self.ptt_listeners, []
+        for lst in listeners:
+            try:
+                lst.stop()
+            except Exception as e:  # noqa: BLE001
+                slog(f"кнопка рации: слушатель не остановился {e!r}")
+
     def _ptt_reset(self):
         import ctypes
+        self._ptt_stop_listeners()                    # «Ещё раз»: старые слушатели не копятся (аудит B.15)
         try:
             ctypes.WinDLL("winmm").joyConfigChanged(0)
             self.ptt_base = ri.read_buttons()
         except OSError:
             self.ptt_base = {}
         self.ptt = None
-        self.ptt_kb_listener = None
         slog(f"кнопка рации: контроллеры {list(self.ptt_base.values())}")
-        if not self.ptt_base:
-            try:
-                from pynput import keyboard
-                self.ptt_kb_listener = keyboard.Listener(on_press=self._ptt_kb_press, on_release=self._ptt_kb_release)
-                self.ptt_kb_listener.start()
-                slog("кнопка рации: руля нет, слушаю клавиатуру и мышь")
-            except Exception as e:
-                slog(f"кнопка рации: pynput не работает {e!r}")
+        # 29.11 (аудит B.15): слушаем ВСЁ одновременно — руль (winmm-опрос в _ptt_poll), клавиатуру и мышь,
+        # независимо от наличия контроллеров (раньше клавиатура — только без руля, мышь — никогда)
+        try:
+            from pynput import keyboard, mouse
+            kb = keyboard.Listener(on_press=self._ptt_kb_press, on_release=self._ptt_kb_release)
+            ms = mouse.Listener(on_click=self._ptt_ms_click)
+            self.ptt_listeners = [kb, ms]
+            kb.start()
+            ms.start()
+            slog("кнопка рации: слушаю клавиатуру и мышь")
+        except Exception as e:  # noqa: BLE001
+            slog(f"кнопка рации: pynput не работает {e!r}")
         self.ptt_lab.config(text="Жду нажатия…", fg=TXT)
         self._ptt_poll()
 
@@ -591,39 +631,58 @@ class Wizard:
     def _ptt_kb_release(self, key):
         if self.ptt or self.i != 4:
             return
-        from pynput.keyboard import Key
         name = key.name if hasattr(key, "name") else (key.char if hasattr(key, "char") and key.char else str(key))
-        self.ptt = ("keyboard", name)
-        self.ptt_lab.config(text=f"✔ клавиша {name}", fg="#2e7d32")
-        if self.ptt_kb_listener:
-            self.ptt_kb_listener.stop()
-        slog(f"кнопка рации: выбрана клавиша {name}")
+        self.ui(lambda: self._ptt_pick(("keyboard", name), f"✔ клавиша {name}"))   # Tk — только из UI-потока
+
+    def _ptt_ms_click(self, x, y, button, pressed):
+        if pressed or self.ptt or self.i != 4:
+            return
+        name = getattr(button, "name", None) or str(button).replace("Button.", "")
+        # 29.11 (аудит): клик по кнопкам самого мастера («Ещё раз»/«Назад»/«Далее >») НЕ становится
+        # кнопкой PTT — иначе «Далее >» для сохранения выбора перезаписывал его на ("mouse", "left").
+        # Проверка winfo_containing — только в главном Tk-потоке (через self.ui).
+        def _pick():
+            if self.root.winfo_containing(x, y) is not None:
+                slog(f"кнопка рации: клик по окну мастера ({x},{y}) — игнорирую")
+                return
+            self._ptt_pick(("mouse", name), f"✔ мышь: {name}")
+        self.ui(_pick)
+
+    def _ptt_pick(self, ptt, label):
+        """Выбор кнопки — только в UI-потоке (через self.ui): из потоков pynput виджеты не трогаем (аудит B.15)."""
+        if self.ptt or self.i != 4 or not self.ptt_lab.winfo_exists():
+            return
+        self.ptt = ptt
+        self.ptt_lab.config(text=label, fg="#2e7d32")
+        self._ptt_stop_listeners()
+        slog(f"кнопка рации: выбрано {ptt}")
 
     def _ptt_poll(self):
         if self.ptt or self.i != 4 or not self.ptt_lab.winfo_exists():
-            if self.ptt and self.ptt_kb_listener:
-                self.ptt_kb_listener.stop()
+            self._ptt_stop_listeners()
             return
-        if not self.ptt_base:                 # no wheel: keyboard listener is running
-            self.root.after(40, self._ptt_poll)
-            return
-        try:
-            now = ri.read_buttons(ids=list(self.ptt_base))
-        except OSError:
-            now = {}
-        for j, (name, b) in now.items():
-            pressed = b & ~self.ptt_base.get(j, (name, 0))[1]
-            if pressed:
-                self.ptt = (name, (pressed & -pressed).bit_length() - 1)
-                self.ptt_lab.config(text=f"✔ {self.ptt[0]}, кнопка {self.ptt[1]}", fg="#2e7d32")
-                return
+        if self.ptt_base:                     # руль/панель: опрос winmm параллельно слушателям клавиатуры и мыши
+            try:
+                now = ri.read_buttons(ids=list(self.ptt_base))
+            except OSError:
+                now = {}
+            for j, (name, b) in now.items():
+                pressed = b & ~self.ptt_base.get(j, (name, 0))[1]
+                if pressed:
+                    btn = (pressed & -pressed).bit_length() - 1
+                    self._ptt_pick((name, btn), f"✔ {name}, кнопка {btn}")
+                    return
         self.root.after(40, self._ptt_poll)
 
     def _ptt_save(self):
-        if self.ptt:
-            cfg = self._cfg()
-            cfg["ptt"] = {"device": self.ptt[0], "button": self.ptt[1]}
-            (self.app / "config.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=4), encoding="utf-8")
+        self._ptt_stop_listeners()
+        if not self.ptt:
+            return
+        cfg = self._cfg_for_save()
+        if cfg is None:                       # битый config.json не затираем молча (аудит B.15)
+            return
+        cfg["ptt"] = {"device": self.ptt[0], "button": self.ptt[1]}
+        (self.app / "config.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=4), encoding="utf-8")
 
     # ---- microphone check (2026-11-05: Kirill pressed the key, nobody heard him)
     def p_mic(self):
@@ -740,6 +799,7 @@ class Wizard:
 
     def finish(self):
         slog("готово" + (", запускаю рацию" if self.run_after.get() else ""))
+        self._ptt_stop_listeners()
         if self.run_after.get() and self.app:
             subprocess.Popen([str(self.app / "CB-Radio.exe")], cwd=str(self.app), creationflags=0x00000010)
         winsound.PlaySound(None, 0)
