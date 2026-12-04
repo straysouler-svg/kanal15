@@ -24,6 +24,7 @@ ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) el
 sys.path.insert(0, str(ROOT))
 import json_store  # noqa: E402
 CITIES = ROOT / "map" / "cities_full.json"
+CITIES_EXT = ROOT / "map" / "cities_ext.json"   # города мега-сборки (модовые карты), tools/build_cities_ext.py
 STATE = ROOT / "world_state.json"
 HAZ = ROOT / "map" / "hazards.json"          # cameras learned from your fines (the 'people's map')
 
@@ -32,6 +33,17 @@ def load_cities():
     try:
         d = json.loads(CITIES.read_text(encoding="utf-8"))
         return {t: (c["name"], c["country"], c["x"], c["z"]) for t, c in d.items()}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def load_cities_ext():
+    """Города мега-сборки (модовые карты): {tok: (name, country, x, z, region)}.
+    Отдельно от load_cities() — в self.cities/roads они НЕ смешиваются (свои маршруты/граф
+    остаются на базовой карте); нет файла/битый — пусто, off-map поведение как раньше."""
+    try:
+        d = json.loads(CITIES_EXT.read_text(encoding="utf-8"))
+        return {t: (c["name"], c["country"], c["x"], c["z"], c["region"]) for t, c in d.items()}
     except (OSError, ValueError, KeyError):
         return {}
 
@@ -104,6 +116,8 @@ class Roads:
         return out[::-1]
 
     def xz(self, t):
+        if isinstance(t, (tuple, list)):       # синтетическая точка (x, z) off-map маршрута
+            return float(t[0]), float(t[1])
         return self.c[t][2], self.c[t][3]
 
     def nearest(self, x, z):
@@ -121,6 +135,7 @@ class Driver:
         self.companion = False
         self.cargo = None        # real cargo when his job comes from the game's freight market
         self.lanes = []          # his own cities («Направления водителей.md»): the answer to «куда едешь?»
+        self.lanes_ext = []      # его города мега-сборки (cities_ext) — цель off-map рейса
         self.goal, self.goal_for = None, None    # his lane city now + the route end it was chosen for
 
 
@@ -137,6 +152,7 @@ class World:
         self.max_inside = 3           # no new meeting while this many are near (the «Эфир» level, set_air)
         self.cooldown_factor = 1.0    # «Эфир»: how soon the same driver may meet you again
         self.cities = load_cities()
+        self.ext_cities = load_cities_ext()   # мега-сборка: отдельно, НЕ смешивать с self.cities/roads
         self.ok = len(self.cities) > 50
         self.roads = Roads(self.cities) if self.ok else None
         self.drivers = {}
@@ -151,6 +167,7 @@ class World:
             drv.cooldown_s = float(a.get("cooldown_s", self.cooldown_s))
             drv.cooldown_base = drv.cooldown_s
             drv.lanes = [c for c in a.get("lanes", []) if c in self.cities]
+            drv.lanes_ext = [c for c in a.get("lanes_ext", []) if c in self.ext_cities]
             self.drivers[key] = drv
         self.inside, self.entered, self.left = set(), [], []
         self.quiet = 0.0
@@ -176,11 +193,17 @@ class World:
     # ---------------------------------------------------------------- schedule (game time)
     NIGHT_T = 0.5          # сумерки: ночь начинается на NIGHT_T ч после заката и кончается раньше рассвета
     LAT_Z = ((82000.0, 38.0), (-121000.0, 66.0))   # z карты -> широта (юг Греции -> север Норвегии)
+    OFF_MAP_M = 30_000.0   # дальше 30 км от ближайшего города базовой карты = модовая карта (off-map режим)
+    EXT_COUNTRY_M = 80_000.0    # off-map: страна по городу мега-сборки не дальше 80 км, иначе честная ""
+    EXT_LANE_MAX_M = 150_000.0  # off-map цель рейса: региональные lanes_ext не дальше 150 км от водителя
 
     @staticmethod
     def _lat_of(z):
         (z0, la0), (z1, la1) = World.LAT_Z
-        return la0 + (z - z0) * (la1 - la0) / (z1 - z0)
+        lat = la0 + (z - z0) * (la1 - la0) / (z1 - z0)
+        # модовые карты с экстремальным z: без зажима tan(radians(lat)) в _sun_hours ломается
+        # и переворачивает знак (день/ночь наоборот)
+        return max(-75.0, min(75.0, lat))
 
     @staticmethod
     def _sun_hours(lat, day_of_year):
@@ -262,14 +285,19 @@ class World:
         return random.choice(cand) if cand else None
 
     def _new_job(self, d, start=None):
-        start = start or (d.route[-1] if d.route else random.choice(list(self.cities)))
+        # off-map рейс окончен (синтетические точки (x, z) в route): возвращаем водителя на базовую
+        # карту — старт берём из конца маршрута, если это город, иначе случайный город карты
+        was_off_map = start is not None and (not isinstance(start, str) or start not in self.cities)
+        if not isinstance(start, str) or start not in self.cities:
+            last = d.route[-1] if d.route else None
+            start = last if isinstance(last, str) and last in self.cities else random.choice(list(self.cities))
         off = self.real_offer(start) if random.random() < 0.85 else None
         if off:                                        # a real job from the game's freight market
             p = self.roads.path(start, off[0]) or [start]
             q = self.roads.path(off[0], off[1])
             if q and len(p + q[1:]) > 1:
                 d.route, d.cargo = p + q[1:], off[2]
-                if d.x is None:
+                if d.x is None or was_off_map:
                     self._place_at_start(d, start)
                 d.speed, d.companion = d.base_speed, False
                 self._maybe_post(d)
@@ -282,7 +310,7 @@ class World:
             if p and len(p) > 1:
                 d.route = p
                 break
-        if d.x is None:
+        if d.x is None or was_off_map:
             self._place_at_start(d, start)
         d.speed, d.companion = d.base_speed, False
         self._maybe_post(d)
@@ -397,6 +425,57 @@ class World:
                 c.append(t)
         return random.choice(c) if c else None
 
+    # ---------------------------------------------------------------- off-map (модовые карты)
+    def is_off_map(self, x=None, z=None):
+        """Точка (по умолчанию — игрок) дальше OFF_MAP_M от ближайшего города базовой карты:
+        игрок едет по модовой карте (Хабаровск / Большая сборка / RusMap и др.)."""
+        if x is None or z is None:
+            x, z = self.px, self.pz
+        if self.px is None or not self.roads:
+            return False
+        cx, cz = self.roads.xz(self.roads.nearest(x, z))
+        return math.hypot(x - cx, z - cz) > self.OFF_MAP_M
+
+    def _off_map_ahead(self):
+        """True, если мы уже off-map ИЛИ в радиусе 60 км в передней полусфере нет ни одного города
+        базовой карты (край карты, напр. выезд из Санкт-Петербурга на восток): встречи по дуге
+        _city_ahead невозможны — включается синтетический off-map режим, мёртвой зоны нет."""
+        if self.is_off_map():
+            return True
+        hn = math.hypot(self.hx, self.hz) or 1.0
+        ux, uz = self.hx / hn, self.hz / hn
+        for _, _, x, z in self.cities.values():
+            dx, dz = x - self.px, z - self.pz
+            dist = math.hypot(dx, dz)
+            if 0 < dist < 60000 and (dx * ux + dz * uz) / dist > 0.3:
+                return False
+        return True
+
+    def _city_xz(self, token):
+        """(x, z) города базовой карты или мега-сборки; неизвестный токен -> None."""
+        if token in self.cities:
+            return self.roads.xz(token)
+        if token in self.ext_cities:
+            return self.ext_cities[token][2], self.ext_cities[token][3]
+        return None
+
+    def country_at(self, x=None, z=None):
+        """Страна по ближайшему городу базовой карты; off-map — по ближайшему городу
+        мега-сборки не дальше EXT_COUNTRY_M (Хабаровск -> russia, Тегеран -> iran),
+        иначе честная "" (по x/z не угадываем)."""
+        if x is None or z is None:
+            x, z = self.px, self.pz
+        if x is None or z is None or not self.roads:
+            return ""
+        if not self.is_off_map(x, z):
+            return self.cities[self.roads.nearest(x, z)][1]
+        if self.ext_cities:
+            t = min(self.ext_cities,
+                    key=lambda t: (self.ext_cities[t][2] - x) ** 2 + (self.ext_cities[t][3] - z) ** 2)
+            if math.hypot(self.ext_cities[t][2] - x, self.ext_cities[t][3] - z) <= self.EXT_COUNTRY_M:
+                return self.ext_cities[t][1]
+        return ""
+
     def _bond_meet_k(self, key):
         # 16.11 (просьба в эфире): недокачанные должны встречаться заметно чаще, но это множитель
         # к случайному выбору, а не очередь: незнакомый ~x2, знакомый ~x1.4, приятель ~x1.1, друг x1.
@@ -408,19 +487,28 @@ class World:
             return 1.0
         return (2.0, 1.4, 1.1, 1.0)[min(3, BONDS.level(key))]
 
+    def _pick_driver(self, free):
+        # drivers you have never met come first (x3): new characters must actually reach the air
+        return random.choices(free, weights=[getattr(x, "meet_weight", 1.0) *
+                                             (3.0 if not self.met.get(x.key, {}).get("count") else 1.0) *
+                                             self._bond_meet_k(x.key) for x in free])[0]
+
     def schedule_meeting(self, night):
-        ahead = self._city_ahead()
         free = [d for d in self.drivers.values() if self.active(d, night) and d.key not in self.inside
                 and d.cooldown <= 0 and d.resting <= 0 and d.key != getattr(self, "last_sent", None)]
-        if not ahead or not free:
+        if not free:
             return None
+        ahead = self._city_ahead()
+        if not ahead:
+            # край базовой карты или модовая карта (Хабаровск и др.): городов впереди нет —
+            # без off-map режима здесь была бы вечная тишина в эфире
+            if not (self.px is not None and self._off_map_ahead()):
+                return None
+            return self._schedule_off_map(free)
         dist_r, R = ahead
         rx, rz = self.roads.xz(R)
         eta = dist_r / max(self.pspeed, 15.0)
-        # drivers you have never met come first (x3): new characters must actually reach the air
-        d = random.choices(free, weights=[getattr(x, "meet_weight", 1.0) *
-                                          (3.0 if not self.met.get(x.key, {}).get("count") else 1.0) *
-                                          self._bond_meet_k(x.key) for x in free])[0]
+        d = self._pick_driver(free)
         companion_busy = any(o.companion for o in self.drivers.values())
         if not companion_busy and random.random() < self.companion_chance:
             # same direction: starts at a city near you, goes far ahead along your way
@@ -481,6 +569,36 @@ class World:
         self.last_sent = d.key                 # if this meeting misses, the next try picks somebody else
         return d.key, kind, self.cities[R][0]
 
+    def _schedule_off_map(self, free):
+        """Встреча вне базовой карты (модовая карта / край карты): маршрут — синтетические точки
+        (x, z) вдоль текущего курса, без городов. -> (key, kind, None): города встречи нет."""
+        hn = math.hypot(self.hx, self.hz) or 1.0
+        ux, uz = self.hx / hn, self.hz / hn
+        d = self._pick_driver(free)
+        companion_busy = any(o.companion for o in self.drivers.values())
+        if not companion_busy and random.random() < self.companion_chance:
+            # попутный: стартует позади в зоне рации, цель далеко впереди по курсу
+            sx, sz = self.px - ux * self.range * 0.9, self.pz - uz * self.range * 0.9
+            gx, gz = self.px + ux * 65000.0, self.pz + uz * 65000.0
+            d.route = [(sx, sz), (gx, gz)]
+            d.x, d.z = sx, sz
+            d.speed = d.base_speed * random.choice((0.85, 1.15))   # drifts away or overtakes in time
+            d.companion = True
+            d.cargo = None
+            kind = "попутный"
+        else:
+            # встречный: появляется впереди за границей зоны и идёт навстречу через точку игрока
+            spawn_d = self.range * random.uniform(1.08, 1.35)
+            sx, sz = self.px + ux * spawn_d, self.pz + uz * spawn_d
+            bx, bz = self.px - ux * 45000.0, self.pz - uz * 45000.0
+            d.route = [(sx, sz), (bx, bz)]
+            d.x, d.z = sx, sz
+            d.speed, d.companion, d.cargo = d.base_speed, False, None
+            kind = "встречный"
+        d.resting = 0.0
+        self.last_sent = d.key
+        return (d.key, kind, None)
+
     # ---------------------------------------------------------------- main step
     def set_air(self, p):
         """«Эфир» level from the tray (2026-11-05, Kirill's idea, user's numbers): only RATES change —
@@ -514,9 +632,18 @@ class World:
         on_way = [t for a, t in self.path_ahead() if 20000 < a < 90000]
         goal = random.choice(on_way) if on_way else self._city_dir(self.px, self.pz, self.hx, self.hz, 20000, 90000)
         p = self.roads.path(start, goal) if goal else None
-        d.route = p if p and len(p) >= 2 else [start, goal or start]
+        hn = math.hypot(self.hx, self.hz) or 1.0
+        ux, uz = self.hx / hn, self.hz / hn
+        if self.is_off_map() or not p:
+            # вне базовой карты городов нет: синтетический попутный маршрут вдоль курса — иначе
+            # вызванный водитель поехал бы через всю Европу к ближайшему городу базовой карты
+            sx, sz = self.px - ux * 2000.0, self.pz - uz * 2000.0
+            d.route = [(sx, sz), (self.px + ux * 65000.0, self.pz + uz * 65000.0)]
+            d.x, d.z = sx, sz
+        else:
+            d.route = p if len(p) >= 2 else [start, goal or start]
+            d.x, d.z = self.px - self.hx * 2000, self.pz - self.hz * 2000
         d.companion, d.resting, d.cooldown = True, 0.0, 0.0
-        d.x, d.z = self.px - self.hx * 2000, self.pz - self.hz * 2000
         d.speed = d.base_speed
         return d.key
 
@@ -600,7 +727,7 @@ class World:
         self.cities = {t: self.cities[t] for t in keep}
         self.roads = Roads(self.cities)
         for d in self.drivers.values():
-            if any(t not in keep for t in d.route):
+            if any((not isinstance(t, str)) or t not in keep for t in d.route):
                 d.route, d.x, d.z = [], None, None        # gets a new job on the owned map next step
             own = [c for c in d.lanes if c in keep]       # «куда едешь?» names only cities on the player's map
             if own:
@@ -687,6 +814,8 @@ class World:
     def place_of(self, key):
         d = self.drivers.get(key)
         if not d or d.x is None:
+            return None
+        if self.is_off_map(d.x, d.z):          # модовая карта: ближайший город базы за сотни км — не называем
             return None
         t = self.roads.nearest(d.x, d.z)
         return self.cities[t][0], self.cities[t][1]
@@ -792,36 +921,65 @@ class World:
         except OSError:
             pass
 
-    def goal(self, key):
+    def goal(self, key, has_pool=None):
         """His own city he is heading for (2026-11-05, user: drivers must never say «не знаю, куда еду»).
         Routes stay random; the goal is the lane city that lies the way he is going (towards his route end),
-        chosen once per route and kept, so asking twice gives the same answer."""
+        chosen once per route and kept, so asking twice gives the same answer.
+        03.12 (мега-сборка): off-map цель — из его lanes_ext (города мега-сборки) регионально:
+        не дальше EXT_LANE_MAX_M от водителя (пусто — 3 ближайших), приоритет городам сейва игрока
+        (company.cities); has_pool (напр. «есть озвучка lane у актёра») фильтрует кандидатов,
+        отверг все lanes_ext — честный фолбэк на d.lanes. Ванильная Европа — как раньше, d.lanes."""
         d = self.drivers.get(key)
-        if not d or not d.lanes or d.x is None:
+        if not d or d.x is None:
             return None
+        off_map = self.is_off_map()
         end = d.route[-1] if d.route else None
-        if d.goal in d.lanes and d.goal_for == end:
+        cache_key = (end, off_map)
+        if off_map:
+            ext_cands = [c for c in getattr(d, "lanes_ext", ())
+                         if c in self.ext_cities and (has_pool is None or has_pool(c))]
+            if getattr(self, "company", None) and getattr(self.company, "cities", None):
+                owned = [c for c in ext_cands if c in self.company.cities]
+                if owned:
+                    ext_cands = owned
+            if ext_cands:
+                pool = [c for c in ext_cands
+                        if math.hypot(self.ext_cities[c][2] - d.x, self.ext_cities[c][3] - d.z)
+                        <= self.EXT_LANE_MAX_M]
+                if not pool:                     # вся его мега-сборка далеко — 3 ближайших к нему
+                    pool = sorted(ext_cands, key=lambda c: (self.ext_cities[c][2] - d.x) ** 2
+                                  + (self.ext_cities[c][3] - d.z) ** 2)[:3]
+            else:                                # lanes_ext нет/все отвергнуты — его обычные направления
+                pool = [c for c in d.lanes if has_pool is None or has_pool(c)] or list(d.lanes)
+        else:
+            pool = [c for c in d.lanes if has_pool is None or has_pool(c)] or list(d.lanes)
+        if not pool:
+            return None
+        if d.goal in pool and d.goal_for == cache_key:
             return d.goal
-        if end in d.lanes:
+        if end in pool:
             g = end
         else:
-            ex, ez = self.roads.xz(end) if end in self.cities else (d.x + self.hx, d.z + self.hz)
+            exz = self._city_xz(end) if end is not None else None
+            ex, ez = exz if exz else (d.x + self.hx, d.z + self.hz)
             vx, vz = ex - d.x, ez - d.z
             n = math.hypot(vx, vz) or 1.0
 
             def along(c):
-                if c not in self.cities:                 # a lane city outside the player's map (no DLC): last choice
-                    return -2.0                          # (was KeyError('kaunas') → silence on «куда едешь?», Kirill 06.11)
-                cx, cz = self.cities[c][2] - d.x, self.cities[c][3] - d.z
+                xz = self._city_xz(c)
+                if xz is None:                       # a lane city outside the player's map (no DLC): last choice
+                    return -2.0                      # (was KeyError('kaunas') → silence on «куда едешь?», Kirill 06.11)
+                cx, cz = xz[0] - d.x, xz[1] - d.z
                 return (vx * cx + vz * cz) / (n * (math.hypot(cx, cz) or 1.0))
-            g = max(d.lanes, key=along)
-        d.goal, d.goal_for = g, end
+            g = max(pool, key=along)
+        d.goal, d.goal_for = g, cache_key
         return g
 
     # ---------------------------------------------------------------- persistence
     def save(self):
         try:
-            st = {k: {"x": d.x, "z": d.z, "route": d.route, "resting": d.resting, "cooldown": d.cooldown,
+            st = {k: {"x": d.x, "z": d.z, "route": d.route if all(isinstance(t, str) for t in d.route) else [],
+                      "resting": d.resting, "cooldown": d.cooldown,
                       "goal": d.goal, "goal_for": d.goal_for}
                   for k, d in self.drivers.items()}
             st["_met"] = self.met
@@ -838,7 +996,7 @@ class World:
         self.met = st.pop("_met", {}) or {}
         for k, s in st.items():
             d = self.drivers.get(k)
-            if d and s.get("route") and all(t in self.cities for t in s["route"]):
+            if d and s.get("route") and all(isinstance(t, str) and t in self.cities for t in s["route"]):
                 d.x, d.z, d.route = s["x"], s["z"], s["route"]
                 d.resting, d.cooldown = s.get("resting", 0), s.get("cooldown", 0)
                 d.goal, d.goal_for = s.get("goal"), s.get("goal_for")

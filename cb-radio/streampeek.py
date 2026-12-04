@@ -51,6 +51,9 @@ SCOPES = ["https://www.googleapis.com/auth/youtube.readonly"]
 
 POLL_EVERY_S = 300          # настоящие секунды: зрители, раз в 5 мин
 CHAT_POLL_EVERY_S = 60      # настоящие секунды: чат; вызов = 5 единиц квоты (~300 ед./час)
+CHAT_REPLY_POLL_EVERY_S = 12  # 02.12 (stream_chat_reply_pilot): чат под ответы зрителям — раз в 12 с
+                              # (03.12: 20 -> 12, ответы живее), но не чаще, чем просит API
+                              # (pollingIntervalMillis -> chat_poll_min_s)
 CHAT_ACTIVE_N = 4           # столько сообщений за тик — «чат ожил»
 CHAT_ACTIVE_COOL_S = 1200.0 # настоящие секунды: active — не чаще раза в 20 мин
 CHAT_QUIET_AFTER_S = 1200.0 # настоящие секунды: тишина чата столько при зрителях >0 — повод quiet
@@ -108,6 +111,8 @@ def load_state():
          # волна 2: чат
          "chat_id": None, "chat_first": False, "chat_active_ann": 0.0, "chat_quiet_since": 0.0,
          "chat_quiet_ann": 0.0,
+         # 02.12 (stream_chat_reply_pilot): пагинация чата, прайминг истории, мин. интервал от API
+         "chat_page_token": None, "chat_primed": False, "chat_poll_min_s": 0.0,
          # подписчики
          "subs_start": None, "subs_ann": 0.0,
          # super chat
@@ -129,6 +134,18 @@ def save_state(st):
         pass
 
 
+def last_chat_poll_min_s(state_f=None):
+    """02.12 (stream_chat_reply_pilot): минимальный интервал опроса чата из pollingIntervalMillis
+    последнего ответа API, настоящие секунды; 0.0 — API ещё не отвечал/не сообщал."""
+    global STATE_F
+    if state_f is not None:
+        STATE_F = state_f
+    try:
+        return max(0.0, float(load_state().get("chat_poll_min_s") or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def session_start(st=None, now=None):
     """Новая сессия стрима (cb_radio зовёт на фронте включения режима): обнуляем сессионные
     поля, зерно — свежее (случайность с зерном, правило 8). Возвращает состояние.
@@ -140,6 +157,8 @@ def session_start(st=None, now=None):
                "last_record": 0.0, "bet_done": False, "bet_roll": None,
                "chat_id": None, "chat_first": False, "chat_active_ann": 0.0,
                "chat_quiet_since": now, "chat_quiet_ann": 0.0,
+               # 02.12 (stream_chat_reply_pilot): новая сессия — чат перечитывается с праймингом
+               "chat_page_token": None, "chat_primed": False, "chat_poll_min_s": 0.0,
                "subs_start": None, "subs_ann": 0.0, "sc_seen": [], "sc_off": False,
                "donation_last": 0.0, "pitch_last": now, "pitch_after_done": False,
                "after_roll": None, "pitch_economy_next": now + PITCH_GAP_MIN_S,
@@ -352,12 +371,15 @@ def _api_get(endpoint, params, log, fetch=None, raise_http=False):
         return None
 
 
-def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
+def chat_tick(now=None, log=log_default, state_f=None, fetch=None, on_messages=None):
     """Чат стрима (раз в CHAT_POLL_EVERY_S, только в режиме стримера).
     -> категория buh/chat (first/active/quiet) или None. liveChatId кэшируется на сессию,
     но HTTP 404 от liveChat/messages (протухший id чата) сбрасывает кэш — следующий тик
     переполучит id заново (стрим #18, 27.11: шесть 404 подряд, чат был жив).
-    30.11 (стрим #20): эндпоинт — liveChat/messages (слитный liveChatMessages давал HTML 404)."""
+    30.11 (стрим #20): эндпоинт — liveChat/messages (слитный liveChatMessages давал HTML 404).
+    02.12 (stream_chat_reply_pilot): part += authorDetails, пагинация pageToken, минимальный
+    интервал из pollingIntervalMillis; on_messages(list[dict]) — свежие текстовые сообщения
+    для chat_q (первая порция сессии — история до старта — пропускается, chat_primed)."""
     global STATE_F
     if state_f is not None:
         STATE_F = state_f
@@ -387,9 +409,11 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
             save_state(st)
             return None
         log("чат: liveChatId получен (кэш на сессию)")
+    params = {"part": "snippet,authorDetails", "maxResults": 200, "liveChatId": st["chat_id"]}
+    if st.get("chat_page_token") is not None:      # 02.12: листаем только новые страницы чата
+        params["pageToken"] = st["chat_page_token"]
     try:
-        data = _api_get("liveChat/messages", {"part": "snippet", "maxResults": 200,
-                                              "liveChatId": st["chat_id"]}, log, fetch, raise_http=True)
+        data = _api_get("liveChat/messages", params, log, fetch, raise_http=True)
     except urllib.error.HTTPError as e:
         raw = ""
         try:
@@ -403,12 +427,42 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None):
         log(f"чат: liveChat/messages HTTP {e.code} ({reason or 'reason не разобран'}) "
             f"тело[:300]={raw[:300]!r} — кэш liveChatId сброшен, следующий тик переполучит id")
         st["chat_id"] = None
+        st["chat_page_token"] = None               # 02.12: вместе с id протухли токен и прайминг
+        st["chat_primed"] = False
         save_state(st)
         return None
     if data is None:
         save_state(st)
         return None
-    n = len(data.get("items") or [])
+    # 02.12: пагинация и адаптивный интервал от самого API (не чаще, чем просит YouTube)
+    st["chat_page_token"] = data.get("nextPageToken") or st.get("chat_page_token")
+    try:
+        if data.get("pollingIntervalMillis") is not None:
+            st["chat_poll_min_s"] = max(0.0, float(data.get("pollingIntervalMillis")) / 1000.0)
+    except (TypeError, ValueError):
+        pass
+    items = data.get("items") or []
+    n = len(items)
+    if on_messages is not None:
+        if not st.get("chat_primed"):
+            # первая порция сессии — история чата ДО старта чтения: зрителям не отвечаем
+            st["chat_primed"] = True
+            log(f"чат: история до старта пропущена ({n} сообщений)")
+        else:
+            msgs = []
+            for item in items:
+                if item.get("type") not in (None, "textMessageEvent"):
+                    continue
+                text = ((item.get("snippet") or {}).get("displayMessage") or "").strip()
+                if not text:
+                    continue
+                msgs.append({"platform": "youtube", "id": item.get("id", ""),
+                             "author": (item.get("authorDetails") or {}).get("displayName", ""),
+                             "text": text})
+            if msgs:
+                # 03.12 (разбор стрима #22): видно в журнале, что чат реально доехал до рации
+                log(f"чат: получено {len(msgs)} новых сообщений (youtube)")
+                on_messages(msgs)
     ev = None
     if n > 0:
         if not st.get("chat_first"):

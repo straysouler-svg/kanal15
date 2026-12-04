@@ -153,12 +153,14 @@ def said(rel, actor, dur=None):
         return
     rel = re.sub(r"^variants/[^/]+/", "", rel)
     text = clean(_TEXT.get(rel, ""))
-    if "/buh/" in rel or rel.startswith("reactions/buh"):
+    eff_actor = actor or _REL_ACTOR.get(rel)   # 01.12: PLAYER.file(pick[1]) зовёт без actor — берём из phrases
+    if "/buh/" in rel or rel.startswith("reactions/buh") or eff_actor == "buh":
+        # 02.12: + актёр == "buh" по phrases — реплики Бухгалтерии из reactions/viewer/*
+        # (пул «Чат отвечает трассе») идут с тем же телефонным стилем офисной связи
         with _lock:
             STATE["phone"] = time.time()
         _push("Бухгалтерия", text, "phone", "buh", dur)
         return
-    eff_actor = actor or _REL_ACTOR.get(rel)   # 01.12: PLAYER.file(pick[1]) зовёт без actor — берём из phrases
     if text and (eff_actor or "").startswith("x_"):   # passing foreigner: «Проезжий»/sub_name, text = translation
         _push(_SUB_NAMES.get(eff_actor) or "Проезжий", text, "foreign", "foreign", dur)
     elif text:
@@ -175,6 +177,14 @@ def ad(head, dur=None):
     if head:
         _push("Реклама", head, "ad", "ad", dur)
         _log(f"overlay: ad {(head or '')[:40]!r} dur={dur}")   # 28.11 вечер: живая диагностика щита (стрим #19)
+
+
+def chat(platform, author, target):
+    """02.12 (stream_chat_reply_pilot): обращение из чата зрителей ушло в эфир — строка
+    «Чат Twitch/YouTube: <ник> → <цель>». author — только через streamchat.safe_author;
+    сырой текст сообщения зрителя сюда НЕ передаётся никогда (правило пилота)."""
+    who = "Чат Twitch" if platform == "twitch" else "Чат YouTube" if platform == "youtube" else "Чат"
+    _push(who, f"{author} → {target}", "chat", "chat", dur=5.0)
 
 
 def ad_stop():
@@ -273,6 +283,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transpa
  transition:opacity .6s}
 .line .who{color:var(--gold);font-weight:700;margin-right:12px}
 .line.you .who{color:var(--you)}
+.line.chat .who{color:#b98cff}
 .line.phone .who{color:#7ee08a}
 .line.bond .who{color:#ff8fb1}
 .line.bond{color:#ffd1dc}
@@ -298,6 +309,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transpa
 #cue .pill{background:rgba(10,12,18,.78);border-radius:14px;padding:16px 34px;font-size:34px;line-height:1.3;
  text-align:center;box-shadow:0 4px 24px rgba(0,0,0,.45)}
 #cue.you .tag{color:var(--you)}
+#cue.chat .tag{color:#b98cff}
 #cue.foreign .pill{border:2px solid #b9c2cf;font-size:32px}
 #cue.foreign .tag{color:#b9c2cf;letter-spacing:1px;text-transform:none;font-size:20px}
 /* рекламный щит (letter board из billboard_2.png; 3 слоя одной ширины — верх/тайлящаяся середина/низ) */
@@ -373,7 +385,7 @@ function renderCinema(lines,cur){
    '<div class="bb-bot" style="background-image:url('+AD.bot+')'+ar('bot')+'"></div>';
   return;
  }
- cue.className=(cur.kind==='you'||cur.kind==='foreign')?cur.kind:'';
+ cue.className=(cur.kind==='you'||cur.kind==='foreign'||cur.kind==='chat')?cur.kind:'';
  cue.style.display='flex';bw.style.display=BW?'flex':'none';
  cue.innerHTML='<div class="tag">'+esc(cur.who)+'</div><div class="pill">'+esc(cur.text)+'</div>';
 }
@@ -437,6 +449,7 @@ html,body{margin:0;width:1080px;height:1920px;overflow:hidden;background:transpa
 .line{font-size:38px;line-height:1.22;transition:opacity .6s;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .line .who{color:var(--gold);font-weight:700;margin-right:10px}
 .line.you .who{color:var(--you)} .line.phone .who{color:#7ee08a} .line.bond .who{color:#ff8fb1} .line.bond{color:#ffd1dc}
+.line.chat .who{color:#b98cff}
 .line.foreign .who{color:#c8c8c8}
 .line.old{opacity:.45;font-size:28px;-webkit-line-clamp:1}
 .line.pending{opacity:.4;font-style:italic}   /* 22.11: «Ты: …» до распознавания — приглушённо */
@@ -493,6 +506,7 @@ h1{font-size:26px;color:var(--gold);letter-spacing:1px;margin:14px 0 4px}
 .row .tm{color:var(--muted);font-variant-numeric:tabular-nowrap;white-space:nowrap;font-size:16px;padding-top:2px}
 .row .who{font-weight:700;color:var(--gold);white-space:nowrap}
 .row.you .who{color:var(--you)}
+.row.chat .who{color:#b98cff}
 .row.sys{background:transparent;border:1px dashed rgba(154,163,178,.35);color:var(--muted);font-size:16px}
 .row.sys .who{color:var(--muted)}
 .row.pending{opacity:.45;font-style:italic}

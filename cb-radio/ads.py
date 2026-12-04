@@ -130,6 +130,17 @@ def init(cities, play_fn=None):
             return
         data = json.loads((ADS_DIR / "cafes.json").read_text(encoding="utf-8"))
         _state["cafes"] = data["cafes"]
+        ext_f = ADS_DIR / "cafes_ext.json"      # 03.12 (мега-сборка): кафе модовых карт, city_id-триггер
+        if ext_f.exists():
+            try:
+                ext_data = json.loads(ext_f.read_text(encoding="utf-8"))
+                have = {c["n"] for c in _state["cafes"]}
+                for c in ext_data.get("cafes") or []:
+                    if c["n"] not in have:      # только новые n — без дублей
+                        _state["cafes"].append(c)
+                        have.add(c["n"])
+            except (OSError, ValueError, KeyError) as e:
+                log(f"cafes_ext.json пропущен ({e!r})")
         _state["radius"] = float(data.get("radius_m", RADIUS_M))
         _state["cities"] = cities or {}
         _state["play_fn"] = play_fn or _default_play
@@ -184,9 +195,11 @@ def _city_coords():
     return out
 
 
-def tick(now, px, pz, speed_m_s, driving, air_busy):
+def tick(now, px, pz, speed_m_s, driving, air_busy, city_id=None):
     """Один тик вентиля (зовётся из главного цикла). -> None; эффект — события/проигрыш.
-    Правила — зеркало run() из sim_ads.py: тот же порядок проверок и формулы."""
+    Правила — зеркало run() из sim_ads.py: тот же порядок проверок и формулы.
+    03.12 (мега-сборка): city_id — id города назначения заказа (телеметрия): озвученное кафе
+    этого города попадает в кандидаты даже вне радиуса (модовые карты, сетка координат иная)."""
     with _lock:
         if _state["disabled"] or not _state["_inited"]:
             return
@@ -202,6 +215,8 @@ def tick(now, px, pz, speed_m_s, driving, air_busy):
             in_city = False
         cand, now_inside = [], set()
         for c in st["cafes"]:
+            if not (ADS_DIR / f"{c['n']:03d}.ogg").exists():
+                continue                         # неозвученные не перебивают озвученные
             dc = ((c["x"] - px) ** 2 + (c["z"] - pz) ** 2) ** 0.5
             if dc <= st["radius"]:
                 now_inside.add(c["n"])
@@ -211,6 +226,25 @@ def tick(now, px, pz, speed_m_s, driving, air_busy):
                     fresh = FRESH_NEVER
                 elif c["n"] not in st["inside"] and now - last > FRESH_OLD_AGE_S:
                     fresh = FRESH_OLD                      # вышли из зоны и 2 ч прошло
+                else:
+                    fresh = FRESH_NEW
+                cand.append((prox * fresh, c["n"], c["ru"], dc))
+        cid = str(city_id or "").strip().lower()
+        if cid:                                  # второй триггер: кафе города назначения заказа
+            in_cand = {n for _, n, _, _ in cand}
+            for c in st["cafes"]:
+                if c["n"] in in_cand or str(c.get("city") or "").strip().lower() != cid:
+                    continue
+                if not (ADS_DIR / f"{c['n']:03d}.ogg").exists():
+                    continue                     # неозвученные не перебивают озвученные
+                dc = st["radius"] * 0.4
+                prox = 0.8
+                now_inside.add(c["n"])
+                last = st["played_at"].get(c["n"])
+                if last is None:
+                    fresh = FRESH_NEVER
+                elif c["n"] not in st["inside"] and now - last > FRESH_OLD_AGE_S:
+                    fresh = FRESH_OLD
                 else:
                     fresh = FRESH_NEW
                 cand.append((prox * fresh, c["n"], c["ru"], dc))
@@ -269,3 +303,54 @@ def tick(now, px, pz, speed_m_s, driving, air_busy):
                     ov.ad(cafe.get("rus") or cafe.get("head") or ru, dur)
             except Exception:
                 pass
+
+
+def trigger_now(now, px, pz, air_busy, city_id=None):
+    """02.12 (stream_chat_reply_pilot): «!реклама» из чата — внеочередной эфир кафе по запросу
+    зрителя. Вентиль каденса/лимитов (tick) НЕ трогаем: анти-спам — кулдауны ChatRouter
+    (ad_cool_s) снаружи и занятость эфира здесь. Выбор: ближайшее кафе с приоритетом тех,
+    что не играли последние 1800 с; без координат — случайное с тем же приоритетом.
+    03.12 (мега-сборка): city_id (город заказа) — озвученные кафе этого города в приоритете.
+    -> bool (реклама пошла в эфир)."""
+    with _lock:
+        if _state["disabled"] or not _state["_inited"] or air_busy or _state["_playing"]:
+            return False
+        st = _state
+        cafes = [c for c in (st["cafes"] or []) if (ADS_DIR / f"{c['n']:03d}.ogg").exists()]
+        if not cafes:
+            return False
+
+        cid = str(city_id or "").strip().lower()
+
+        def matched(c):
+            return bool(cid) and str(c.get("city") or "").strip().lower() == cid
+
+        def fresh_key(c):
+            last = st["played_at"].get(c["n"])
+            return 1 if (last is not None and now - last < 1800.0) else 0
+
+        if px is not None and pz is not None:
+            cafe = min(cafes, key=lambda c: (0 if matched(c) else 1, fresh_key(c),
+                                             ((c["x"] - px) ** 2 + (c["z"] - pz) ** 2) ** 0.5))
+        else:
+            cafe = min(cafes, key=lambda c: (0 if matched(c) else 1, fresh_key(c), random.random()))
+        n, ru = cafe["n"], cafe["ru"]
+        path = ADS_DIR / f"{n:03d}.ogg"
+        try:
+            res = st["play_fn"](path)
+            dur = res if isinstance(res, (int, float)) else None
+        except Exception as e:
+            log(f"сбой воспроизведения по запросу чата ({e!r})")
+            return False
+        st["played_at"][n] = now
+        _event(f"CHAT_AD:{n}")
+        log(f"эфир по запросу чата ({ru})")
+        if dur and dur > 0:
+            st["_playing"] = True
+            try:                    # щит с русским переводом — как в tick() (28.11)
+                ov = getattr(_radio_mod(), "OVERLAY", None)
+                if ov is not None:
+                    ov.ad(cafe.get("rus") or cafe.get("head") or ru, dur)
+            except Exception:
+                pass
+        return True

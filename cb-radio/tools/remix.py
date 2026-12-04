@@ -1,9 +1,12 @@
 """Re-render every transmission from the saved dry ElevenLabs mp3s: cab background + radio FX.
 No API calls, no credits.
 
-  remix.py              everything (singles, scenes, reactions, kerchunks)
+  remix.py              everything (singles, scenes, reactions, kerchunks, variants/*)
   remix.py boroda ...   only lines of the given actor(s)
+  remix.py --variants-only  only audio/variants/<variant>/{level3,scenes,reactions}
+                        (no main dirs, no kerchunks); honours actor filter, --nocab, --with-music
   remix.py --backup     first copy the current wavs to audio/_backup_<time>
+                        (with --variants-only copies only variants/)
   remix.py --nocab      render without the cab background (old sound)
   remix.py --with-music bake the cab music into the wavs (30.11: по умолчанию музыка НЕ
                         запекается — она живёт в движковом беде cab_bed; --nomusic = no-op)
@@ -99,22 +102,96 @@ def seed(*parts):
     return np.random.default_rng(abs(hash("|".join(map(str, parts)))) % 2**32)
 
 
+def render_variants(data, only, use_cab, no_music):
+    """Перерендер audio/variants/<variant>/{level3,scenes,reactions} из сухих исходников
+    (.mp3 или _dry.wav), лежащих рядом с wet. Метаданные (actor/far/cab) — из
+    phrases/level3_eleven.json по относительному пути wet-файла. Без API, кредиты не тратятся."""
+    actors = data["actors"]
+    vroot = A / "variants"
+    if not vroot.exists():
+        return 0, 0
+    n = skipped = 0
+    for vdir in sorted(p for p in vroot.iterdir() if p.is_dir()):
+        variant = vdir.name
+        for f in sorted(vdir.rglob("*.wav")):
+            if f.stem.endswith("_dry"):
+                continue
+            parts = f.relative_to(vdir).with_suffix("").parts
+            try:
+                if parts[0] == "level3":
+                    akey, i = parts[1], int(parts[2])
+                    a = actors[akey]
+                    item = a["phrases"][i - 1]
+                    ln = item if isinstance(item, dict) else {}
+                    far = False
+                elif parts[0] == "scenes":
+                    ln = data["scenes"][parts[1]][int(parts[2]) - 1]
+                    akey = ln["actor"]
+                    a = actors[akey]
+                    far = ln.get("far", False)
+                elif parts[0] == "reactions":
+                    group, kind, i = parts[1], parts[2], int(parts[3])
+                    node = data["reactions"][group][kind]
+                    if isinstance(node, dict):
+                        # вложенные пулы (knows: <actor> -> <target> -> [lines]) -> плоские kind__sub
+                        k1, k2 = kind.split("__", 1)
+                        node = data["reactions"][group][k1][k2]
+                    ln = node[i - 1]
+                    akey = ln["actor"]
+                    a = actors[akey]
+                    far = ln.get("far", False)
+                else:
+                    raise ValueError(f"неизвестный раздел {parts[0]!r}")
+            except (KeyError, IndexError, ValueError, TypeError) as e:
+                print(f"  !! variants/{variant}: нет метаданных для {'/'.join(parts)} ({e!r})")
+                skipped += 1
+                continue
+            if only and akey not in only:
+                continue
+            mp3 = src(f.with_suffix(""), a)
+            if not mp3:
+                print(f"  !! variants/{variant}: нет сухого исходника для {'/'.join(parts)}")
+                skipped += 1
+                continue
+            x = dry(mp3)
+            # 30.11 (стрим #20): graf/voice — СНАЧАЛА лай Графа, потом голос (как в основном прогоне)
+            if parts[0] == "reactions" and parts[1] == "graf" and parts[2] == "voice" \
+                    and (A / "fx" / "graf_bark_2.wav").exists():
+                bark = dry(A / "fx" / "graf_bark_2.wav")
+                x = np.concatenate([bark / (np.abs(bark).max() + 1e-9) * 0.55,
+                                    np.zeros(int(0.25 * g.SR), np.float32),
+                                    x / (np.abs(x).max() + 1e-9) * 0.9]).astype(np.float32)
+            sf.write(f, render(x, a, far, seed("variants", variant, *parts), use_cab, ln.get("cab"),
+                               no_music=no_music,
+                               ptt_fx=True if want_ptt(akey, a) else None), g.SR)
+            n += 1
+    return n, skipped
+
+
 def main(argv):
     use_cab = "--nocab" not in argv
     # 30.11 (стрим #20): музыка живёт в движковом беде (cab_bed) и в wet НЕ запекается — это дефолт;
     # --with-music возвращает старое поведение, --nomusic оставлен для совместимости (no-op)
     no_music = "--with-music" not in argv
+    variants_only = "--variants-only" in argv
     only = {x for x in argv if not x.startswith("--")} or None
     data = json.loads((ROOT / "phrases" / "level3_eleven.json").read_text(encoding="utf-8"))
     actors = data["actors"]
     if "--backup" in argv:
         b = A / f"_backup_{time.strftime('%Y%m%d_%H%M%S')}"
-        for sub in ("level3", "scenes", "reactions", "fx"):
+        subs = ("variants",) if variants_only else ("level3", "scenes", "reactions", "fx", "variants")
+        for sub in subs:
             for f in (A / sub).rglob("*.wav"):
                 dst = b / f.relative_to(A)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(f, dst)
         print("копия:", b)
+    if variants_only:
+        n, skipped = render_variants(data, only, use_cab, no_music)
+        tail = f", только: {', '.join(sorted(only))}" if only else ""
+        print(f"пересобрано файлов: {n} (variants{tail}, пропусков {skipped}, "
+              f"{'с фоном кабины' if use_cab else 'без фона'})")
+        return
     n = 0
     # singles (dropped ones are kept in level3_clean as NN_dropped.wav)
     for key, a in actors.items():
@@ -181,6 +258,10 @@ def main(argv):
                     render_reactions(group, f"{kind}__{sub}", sublines)
             else:
                 render_reactions(group, kind, lines)
+    # variants: те же реплики с обращениями по имени (audio/variants/<variant>) из сухих исходников рядом с wet
+    vn, vskipped = render_variants(data, only, use_cab, no_music)
+    n += vn
+    print(f"variants: пересобрано {vn}, пропусков {vskipped}")
     # kerchunks: somebody keys up in his cab and says nothing
     if only:
         print(f"пересобрано файлов: {n} (только: {', '.join(sorted(only))})")

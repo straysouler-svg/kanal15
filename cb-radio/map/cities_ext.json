@@ -1,0 +1,3138 @@
+{
+ "abakan": {
+  "country": "russia",
+  "name": "Абакан",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 229769.2,
+  "z": -142327.0
+ },
+ "abinsk": {
+  "country": "russia",
+  "name": "Абинск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 106810.0,
+  "z": 23477.6
+ },
+ "abu_dhabi": {
+  "country": "uae",
+  "name": "Абу-Даби",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 231940.3,
+  "z": 92033.2
+ },
+ "adana": {
+  "country": "turkey",
+  "name": "Адана",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 115786.0,
+  "z": 86924.7
+ },
+ "adiyaman": {
+  "country": "turkey",
+  "name": "Adiyaman",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 133243.0,
+  "z": 79907.4
+ },
+ "adugeysk": {
+  "country": "russia",
+  "name": "Адыгейск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112637.0,
+  "z": 24045.0
+ },
+ "afipskaya": {
+  "country": "russia",
+  "name": "Афипский",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 108163.0,
+  "z": 23584.5
+ },
+ "afula": {
+  "country": "israel",
+  "name": "Afula",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113560.0,
+  "z": 87648.5
+ },
+ "afyon": {
+  "country": "turkey",
+  "name": "Afyonkarahisar",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 85634.1,
+  "z": 72797.8
+ },
+ "akko": {
+  "country": "israel",
+  "name": "Akko",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 111914.0,
+  "z": 85981.9
+ },
+ "aksaray": {
+  "country": "turkey",
+  "name": "Aksaray",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 108051.0,
+  "z": 75474.3
+ },
+ "aktau": {
+  "country": "kazakhstan",
+  "name": "Актау",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 161063.0,
+  "z": 1702.1
+ },
+ "aktobe": {
+  "country": "kazakhstan",
+  "name": "Актобе",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 161769.4,
+  "z": -42607.9
+ },
+ "alakurtti": {
+  "country": "russia",
+  "name": "АЛАКУРТТИ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 83140.3,
+  "z": -172800.0
+ },
+ "alexandria": {
+  "country": "egypt",
+  "name": "Александрия",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 93292.0,
+  "z": 103668.3
+ },
+ "almaty": {
+  "country": "kazakhstan",
+  "name": "Алматы",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 246403.6,
+  "z": -63844.9
+ },
+ "alwasta": {
+  "country": "egypt",
+  "name": "Al Wasta",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 78780.0,
+  "z": 110100.0
+ },
+ "amasya": {
+  "country": "turkey",
+  "name": "Amasya",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 119929.0,
+  "z": 56287.8
+ },
+ "amman": {
+  "country": "jordan",
+  "name": "Амман",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 117997.0,
+  "z": 91263.0
+ },
+ "anapa": {
+  "country": "russia",
+  "name": "Анапа",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 101880.0,
+  "z": 23497.8
+ },
+ "ankara": {
+  "country": "turkey",
+  "name": "Анкара",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 100193.0,
+  "z": 62879.8
+ },
+ "antalya": {
+  "country": "turkey",
+  "name": "Анталья",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 86941.8,
+  "z": 87214.7
+ },
+ "aqaba": {
+  "country": "jordan",
+  "name": "Акаба",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 115676.0,
+  "z": 104015.0
+ },
+ "armavir": {
+  "country": "russia",
+  "name": "Армавир",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 122333.0,
+  "z": 22347.6
+ },
+ "artvin": {
+  "country": "turkey",
+  "name": "Artvin",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 161275.0,
+  "z": 50615.2
+ },
+ "arxangelsk": {
+  "country": "russia",
+  "name": "Архангельск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 140105.0,
+  "z": -142947.0
+ },
+ "ashdod": {
+  "country": "israel",
+  "name": "Ashdod",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 111424.0,
+  "z": 92862.0
+ },
+ "ashe": {
+  "country": "russia",
+  "name": "Аше",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 113615.0,
+  "z": 33209.7
+ },
+ "ashgabat": {
+  "country": "turkmenistan",
+  "name": "Ашхабад",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 205137.7,
+  "z": 12976.3
+ },
+ "ashkelon": {
+  "country": "israel",
+  "name": "Ashkelon",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 110913.0,
+  "z": 93785.6
+ },
+ "astana": {
+  "country": "kazakhstan",
+  "name": "Астана",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 198744.6,
+  "z": -78914.0
+ },
+ "astrakhan": {
+  "country": "russia",
+  "name": "Астрахань",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 142736.3,
+  "z": -6046.0
+ },
+ "atyrau": {
+  "country": "kazakhstan",
+  "name": "Атырау",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 161288.0,
+  "z": -759.5
+ },
+ "aydin": {
+  "country": "turkey",
+  "name": "Aydin",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 69764.5,
+  "z": 83724.5
+ },
+ "b_kalitva": {
+  "country": "russia",
+  "name": "Белая Калитва",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 113540.0,
+  "z": -1477.5
+ },
+ "babruysk": {
+  "country": "belarus",
+  "name": "Бабруйск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 64394.4,
+  "z": -18096.8
+ },
+ "baghdad": {
+  "country": "iraq",
+  "name": "Багдад",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 159430.6,
+  "z": 69150.3
+ },
+ "baku": {
+  "country": "azerbaijan",
+  "name": "Баку",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 164992.3,
+  "z": 20653.2
+ },
+ "balikesir": {
+  "country": "turkey",
+  "name": "Balikesir",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 69714.3,
+  "z": 64915.0
+ },
+ "bandar_abbas": {
+  "country": "iran",
+  "name": "Бендер-Аббас",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 231996.9,
+  "z": 72093.5
+ },
+ "baranovichi": {
+  "country": "belarus",
+  "name": "Баранавічы",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 54554.7,
+  "z": -16169.5
+ },
+ "barnaul": {
+  "country": "russia",
+  "name": "Барнаул",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 217368.8,
+  "z": -119464.0
+ },
+ "bartin": {
+  "country": "turkey",
+  "name": "Bartin",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 97420.7,
+  "z": 46586.4
+ },
+ "basra": {
+  "country": "iraq",
+  "name": "Басра",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 182323.7,
+  "z": 76995.0
+ },
+ "batman": {
+  "country": "turkey",
+  "name": "Batman",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 154645.0,
+  "z": 79533.9
+ },
+ "batumi": {
+  "country": "georgia",
+  "name": "Батуми",
+  "region": "caucasus",
+  "src": "koenvh1",
+  "x": 157485.0,
+  "z": 45882.1
+ },
+ "bayan_olgii": {
+  "country": "mongolia",
+  "name": "Баян-Улгий",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 250465.6,
+  "z": -124478.7
+ },
+ "beersheva": {
+  "country": "israel",
+  "name": "Beer Sheva",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112506.0,
+  "z": 96046.8
+ },
+ "beijing": {
+  "country": "china",
+  "name": "Пекин",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 336554.8,
+  "z": -207678.4
+ },
+ "beirut": {
+  "country": "lebanon",
+  "name": "Бейрут",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113037.0,
+  "z": 80662.3
+ },
+ "belgorod": {
+  "country": "russia",
+  "name": "Белгород",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 93529.4,
+  "z": -12075.0
+ },
+ "belgrade": {
+  "country": "serbia",
+  "name": "Belgrade",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 37959.8,
+  "z": 32344.5
+ },
+ "belogorsk": {
+  "country": "russia",
+  "name": "Белогорск",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 278426.7,
+  "z": -261106.0
+ },
+ "belorechensk": {
+  "country": "russia",
+  "name": "Белореченск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 117824.0,
+  "z": 24477.8
+ },
+ "betshean": {
+  "country": "israel",
+  "name": "Bet She'an",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114693.0,
+  "z": 87845.3
+ },
+ "bingol": {
+  "country": "turkey",
+  "name": "Bingol",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 149699.0,
+  "z": 70945.7
+ },
+ "birobidzhan": {
+  "country": "russia",
+  "name": "Биробиджан",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 290287.0,
+  "z": -277667.3
+ },
+ "bishkek": {
+  "country": "kyrgyzstan",
+  "name": "Бишкек",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 241234.8,
+  "z": -55035.8
+ },
+ "blagoveshchensk": {
+  "country": "russia",
+  "name": "Благовещенск",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 282107.7,
+  "z": -257699.3
+ },
+ "bolu": {
+  "country": "turkey",
+  "name": "Bolu",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 91581.5,
+  "z": 56416.3
+ },
+ "borisoglebsk": {
+  "country": "russia",
+  "name": "Борисоглебск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112287.0,
+  "z": -21003.7
+ },
+ "bratsk": {
+  "country": "russia",
+  "name": "Братск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 231856.7,
+  "z": -178265.0
+ },
+ "brect": {
+  "country": "belarus",
+  "name": "Брест",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 46698.6,
+  "z": -9543.0
+ },
+ "bryansk": {
+  "country": "russia",
+  "name": "Брянск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 82100.0,
+  "z": -22682.4
+ },
+ "bukhara": {
+  "country": "uzbekistan",
+  "name": "Бухара",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 221131.0,
+  "z": -12015.6
+ },
+ "bursa": {
+  "country": "turkey",
+  "name": "Bursa",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 75908.1,
+  "z": 58898.1
+ },
+ "byblos": {
+  "country": "lebanon",
+  "name": "Byblos",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113231.0,
+  "z": 79176.8
+ },
+ "cairo": {
+  "country": "egypt",
+  "name": "Каир",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 78490.1,
+  "z": 104211.0
+ },
+ "canakkale": {
+  "country": "turkey",
+  "name": "Canakkale",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 61125.2,
+  "z": 61094.9
+ },
+ "chelyabinsk": {
+  "country": "russia",
+  "name": "Челябинск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 157941.5,
+  "z": -73609.4
+ },
+ "cherepovec": {
+  "country": "russia",
+  "name": "ЧЕРЕПОВЕЦ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 126681.0,
+  "z": -75174.4
+ },
+ "cherkessk": {
+  "country": "russia",
+  "name": "Черкесск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 126365.0,
+  "z": 26578.7
+ },
+ "chibiy": {
+  "country": "russia",
+  "name": "Чибий",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 109060.0,
+  "z": 24984.3
+ },
+ "chinary": {
+  "country": "russia",
+  "name": "Чинары",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 113958.0,
+  "z": 27346.3
+ },
+ "chita": {
+  "country": "russia",
+  "name": "Чита",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 266001.6,
+  "z": -209356.6
+ },
+ "corum": {
+  "country": "turkey",
+  "name": "Corum",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112934.0,
+  "z": 57950.7
+ },
+ "dahovskaya": {
+  "country": "russia",
+  "name": "Даховская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 119850.0,
+  "z": 28634.8
+ },
+ "damascus": {
+  "country": "syria",
+  "name": "Дамаск",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 117900.0,
+  "z": 81594.5
+ },
+ "damietta": {
+  "country": "egypt",
+  "name": "Damietta",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 99855.5,
+  "z": 97062.2
+ },
+ "darkhan": {
+  "country": "mongolia",
+  "name": "Дархан",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 272758.2,
+  "z": -179397.7
+ },
+ "denizli": {
+  "country": "turkey",
+  "name": "Denizli",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 77375.4,
+  "z": 80122.5
+ },
+ "deraa": {
+  "country": "syria",
+  "name": "Deraa",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 117740.0,
+  "z": 86145.0
+ },
+ "dimona": {
+  "country": "israel",
+  "name": "Dimona",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114006.0,
+  "z": 97336.5
+ },
+ "diyarbakir": {
+  "country": "turkey",
+  "name": "Diyarbakir",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 147394.0,
+  "z": 78867.9
+ },
+ "dombai": {
+  "country": "russia",
+  "name": "Домбай",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 124336.0,
+  "z": 33814.2
+ },
+ "dossor": {
+  "country": "kazakhstan",
+  "name": "Dossor",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 166625.0,
+  "z": -2713.1
+ },
+ "dshubga": {
+  "country": "russia",
+  "name": "Джубга",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 108674.0,
+  "z": 28080.3
+ },
+ "dubai": {
+  "country": "uae",
+  "name": "Дубай",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 233836.1,
+  "z": 85376.2
+ },
+ "dushanbe": {
+  "country": "tajikistan",
+  "name": "Душанбе",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 240705.6,
+  "z": -19615.7
+ },
+ "eilat": {
+  "country": "israel",
+  "name": "Eilat",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114979.0,
+  "z": 103848.0
+ },
+ "eingedi": {
+  "country": "israel",
+  "name": "Ein Gedi",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 115452.0,
+  "z": 94729.5
+ },
+ "eisk": {
+  "country": "russia",
+  "name": "Ейск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 106609.0,
+  "z": 9189.4
+ },
+ "elarish": {
+  "country": "egypt",
+  "name": "El Arish",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 108031.0,
+  "z": 97150.4
+ },
+ "elazig": {
+  "country": "turkey",
+  "name": "Elazig",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 140390.0,
+  "z": 73387.6
+ },
+ "enem": {
+  "country": "russia",
+  "name": "Энем",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 109142.0,
+  "z": 23619.4
+ },
+ "engels": {
+  "country": "russia",
+  "name": "Энгельс",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 135142.0,
+  "z": -26771.6
+ },
+ "erbil": {
+  "country": "iraq",
+  "name": "Эрбиль",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 151146.3,
+  "z": 54309.1
+ },
+ "erzincan": {
+  "country": "turkey",
+  "name": "Erzincan",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 145282.0,
+  "z": 64390.9
+ },
+ "erzurum": {
+  "country": "turkey",
+  "name": "Эрзурум",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 154812.0,
+  "z": 62314.5
+ },
+ "eskisehir": {
+  "country": "turkey",
+  "name": "Eskisehir",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 86275.2,
+  "z": 63898.7
+ },
+ "fayyum": {
+  "country": "egypt",
+  "name": "Al Fayyum",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 76362.4,
+  "z": 107667.0
+ },
+ "furmanovo": {
+  "country": "kazakhstan",
+  "name": "Furmanovo",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 147738.0,
+  "z": -25399.4
+ },
+ "gaziantep": {
+  "country": "turkey",
+  "name": "Газиантеп",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 129130.0,
+  "z": 86257.8
+ },
+ "gelendshik": {
+  "country": "russia",
+  "name": "Геленджик",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 106311.0,
+  "z": 25933.2
+ },
+ "giresun": {
+  "country": "turkey",
+  "name": "Giresun",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 137910.0,
+  "z": 52346.7
+ },
+ "girne": {
+  "country": "kktc",
+  "name": "Girne",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 102544.0,
+  "z": 101224.0
+ },
+ "gomel": {
+  "country": "belarus",
+  "name": "Гомель",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 71456.1,
+  "z": -15102.4
+ },
+ "gorkluch": {
+  "country": "russia",
+  "name": "Горячий Ключ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 111167.0,
+  "z": 25594.2
+ },
+ "gorno_altaysk": {
+  "country": "russia",
+  "name": "Горно-Алтайск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 228245.3,
+  "z": -121195.5
+ },
+ "grodno": {
+  "country": "belarus",
+  "name": "Гродно",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 47055.7,
+  "z": -18098.4
+ },
+ "grozny": {
+  "country": "russia",
+  "name": "Грозный",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 141495.5,
+  "z": 13642.9
+ },
+ "gubkinskii": {
+  "country": "russia",
+  "name": "ГУБКИНСКИЙ",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 329187.0,
+  "z": -140104.0
+ },
+ "guzeripl": {
+  "country": "russia",
+  "name": "Гузерипль",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 119837.0,
+  "z": 31144.0
+ },
+ "gyandzha": {
+  "country": "azerbaijan",
+  "name": "Гянджа",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 150397.5,
+  "z": 26143.2
+ },
+ "gyumri": {
+  "country": "armenia",
+  "name": "Гюмри",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 140030.8,
+  "z": 30102.5
+ },
+ "hadera": {
+  "country": "israel",
+  "name": "Hadera",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112148.0,
+  "z": 87975.3
+ },
+ "haduzhensk": {
+  "country": "russia",
+  "name": "Хадыженск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 116653.0,
+  "z": 26518.6
+ },
+ "hadzhico": {
+  "country": "russia",
+  "name": "Хаджико",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 114939.0,
+  "z": 32679.4
+ },
+ "haifa": {
+  "country": "israel",
+  "name": "Хайфа",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 111796.0,
+  "z": 86732.1
+ },
+ "hakkari": {
+  "country": "turkey",
+  "name": "Hakkari",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 169463.0,
+  "z": 80258.6
+ },
+ "hami": {
+  "country": "china",
+  "name": "Хами",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 288115.5,
+  "z": -119756.2
+ },
+ "hanti": {
+  "country": "russia",
+  "name": "ХАНТЫ-МАНСИЙСК",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 289281.0,
+  "z": -100124.0
+ },
+ "haql": {
+  "country": "saudi_arabia",
+  "name": "Haql",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 115406.0,
+  "z": 106289.0
+ },
+ "harbin": {
+  "country": "china",
+  "name": "Харбин",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 307471.3,
+  "z": -253311.8
+ },
+ "harjg": {
+  "country": "russia",
+  "name": "ХАРЬЯГИНСКИЙ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 213498.0,
+  "z": -171589.0
+ },
+ "hatay": {
+  "country": "turkey",
+  "name": "Hatay",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 121053.0,
+  "z": 95264.3
+ },
+ "herzliya": {
+  "country": "israel",
+  "name": "Herzliya",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112615.0,
+  "z": 89625.3
+ },
+ "holmogorj": {
+  "country": "russia",
+  "name": "ХОЛМОГОРЫ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 143548.0,
+  "z": -139369.0
+ },
+ "horei": {
+  "country": "russia",
+  "name": "ХОРЕЙ-ВЕР",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 220084.0,
+  "z": -177400.0
+ },
+ "igdir": {
+  "country": "turkey",
+  "name": "Igdir",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 170000.0,
+  "z": 63053.2
+ },
+ "ijma": {
+  "country": "russia",
+  "name": "ИЖМА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 199357.0,
+  "z": -138635.0
+ },
+ "inderborsky": {
+  "country": "kazakhstan",
+  "name": "Inderborsky",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 161991.0,
+  "z": -9071.9
+ },
+ "inta": {
+  "country": "russia",
+  "name": "ИНТА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 230939.0,
+  "z": -157624.0
+ },
+ "irbid": {
+  "country": "jordan",
+  "name": "Irbid",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 116337.0,
+  "z": 87668.7
+ },
+ "irkutsk": {
+  "country": "russia",
+  "name": "Иркутск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 255655.4,
+  "z": -178994.5
+ },
+ "isfahan": {
+  "country": "iran",
+  "name": "Исфахан",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 194115.2,
+  "z": 56353.2
+ },
+ "izmir": {
+  "country": "turkey",
+  "name": "Измир",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 64237.3,
+  "z": 75426.4
+ },
+ "izra": {
+  "country": "syria",
+  "name": "Izra",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 118402.0,
+  "z": 84567.7
+ },
+ "jeddah": {
+  "country": "saudi_arabia",
+  "name": "Джидда",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 159299.1,
+  "z": 147102.4
+ },
+ "jericho": {
+  "country": "westbank",
+  "name": "Jericho",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 115719.0,
+  "z": 92042.1
+ },
+ "jerusalem": {
+  "country": "israel",
+  "name": "Иерусалим",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113691.0,
+  "z": 92277.8
+ },
+ "kaluga": {
+  "country": "russia",
+  "name": "Калуга",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 86328.6,
+  "z": -31348.2
+ },
+ "kaluzhskyaya": {
+  "country": "russia",
+  "name": "Калужская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 108841.0,
+  "z": 24495.2
+ },
+ "kamenomost": {
+  "country": "russia",
+  "name": "Каменномостский",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 119833.0,
+  "z": 27629.5
+ },
+ "kamensk": {
+  "country": "russia",
+  "name": "Каменск-Шахтинский",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 111112.0,
+  "z": -1880.2
+ },
+ "karabuk": {
+  "country": "turkey",
+  "name": "Karabuk",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 99445.9,
+  "z": 51811.5
+ },
+ "karachaevsk": {
+  "country": "russia",
+  "name": "Карачаевск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 125972.0,
+  "z": 30426.6
+ },
+ "karaganda": {
+  "country": "kazakhstan",
+  "name": "Караганда",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 208515.8,
+  "z": -77792.4
+ },
+ "karaman": {
+  "country": "turkey",
+  "name": "Karaman",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 103505.0,
+  "z": 84290.6
+ },
+ "kargopol": {
+  "country": "russia",
+  "name": "КАРГОПОЛЬ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 131401.0,
+  "z": -103160.0
+ },
+ "kars": {
+  "country": "turkey",
+  "name": "Kars",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 166664.0,
+  "z": 58894.3
+ },
+ "kashgar": {
+  "country": "china",
+  "name": "Кашгар",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 259987.4,
+  "z": -46510.9
+ },
+ "kastamonu": {
+  "country": "turkey",
+  "name": "Kastamonu",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 106688.0,
+  "z": 50036.8
+ },
+ "kayseri": {
+  "country": "turkey",
+  "name": "Kayseri",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 116765.0,
+  "z": 72697.5
+ },
+ "kazan": {
+  "country": "russia",
+  "name": "Казань",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 122170.6,
+  "z": -55445.1
+ },
+ "kem": {
+  "country": "russia",
+  "name": "Кемь",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 66736.8,
+  "z": -89467.5
+ },
+ "kemerovo": {
+  "country": "russia",
+  "name": "Кемерово",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 212527.6,
+  "z": -132105.4
+ },
+ "khabarovsk": {
+  "country": "russia",
+  "name": "Хабаровск",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 291559.5,
+  "z": -285873.8
+ },
+ "kholm": {
+  "country": "russia",
+  "name": "Холм",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 67228.7,
+  "z": -42842.4
+ },
+ "kirikkale": {
+  "country": "turkey",
+  "name": "Kirikkale",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 105302.0,
+  "z": 63513.1
+ },
+ "kirklareli": {
+  "country": "turkey",
+  "name": "Kirklareli",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 67819.6,
+  "z": 45668.4
+ },
+ "kirov": {
+  "country": "russia",
+  "name": "Киров",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 175864.0,
+  "z": -71281.4
+ },
+ "kirsehir": {
+  "country": "turkey",
+  "name": "Kirsehir",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 108647.0,
+  "z": 67893.7
+ },
+ "klin": {
+  "country": "russia",
+  "name": "Клин",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 84401.6,
+  "z": -42236.8
+ },
+ "kmaras": {
+  "country": "turkey",
+  "name": "Kahramanmaras",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 126647.0,
+  "z": 81256.2
+ },
+ "kolomna": {
+  "country": "russia",
+  "name": "Коломна",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 92995.8,
+  "z": -38100.1
+ },
+ "komsomolsk": {
+  "country": "russia",
+  "name": "Комсомольск-на-Амуре",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 279161.1,
+  "z": -291744.6
+ },
+ "kondopoga": {
+  "country": "russia",
+  "name": "КОНДОПОГА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 103082.0,
+  "z": -115294.0
+ },
+ "konya": {
+  "country": "turkey",
+  "name": "Konya",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 99216.6,
+  "z": 78842.7
+ },
+ "korenovsk": {
+  "country": "russia",
+  "name": "Кореновск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112909.0,
+  "z": 18806.4
+ },
+ "kostanay": {
+  "country": "kazakhstan",
+  "name": "Костанай",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 170514.1,
+  "z": -69370.4
+ },
+ "kotala": {
+  "country": "russia",
+  "name": "КОТАЛА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 76250.8,
+  "z": -172367.0
+ },
+ "kotlas": {
+  "country": "russia",
+  "name": "КОТЛАС",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 164629.0,
+  "z": -96333.0
+ },
+ "kovrov": {
+  "country": "russia",
+  "name": "КОВРОВ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 141402.0,
+  "z": -51784.8
+ },
+ "krasnbog": {
+  "country": "russia",
+  "name": "КРАСНЫЙ БОГАТЫРЬ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 128500.0,
+  "z": -32035.4
+ },
+ "krasnodar": {
+  "country": "russia",
+  "name": "Краснодар",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 111207.0,
+  "z": 21331.6
+ },
+ "krasnoslob": {
+  "country": "russia",
+  "name": "Краснослободск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 128884.0,
+  "z": -7715.2
+ },
+ "krasnoyarsk": {
+  "country": "russia",
+  "name": "Красноярск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 220641.1,
+  "z": -152797.2
+ },
+ "krimsk": {
+  "country": "russia",
+  "name": "Крымск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 105698.0,
+  "z": 23112.9
+ },
+ "kropotkin": {
+  "country": "russia",
+  "name": "Кропоткин",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 120073.0,
+  "z": 19983.9
+ },
+ "kshmona": {
+  "country": "israel",
+  "name": "Kiryat Shmona",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114562.0,
+  "z": 84137.3
+ },
+ "kulsari": {
+  "country": "kazakhstan",
+  "name": "Kulsari",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 171634.0,
+  "z": 359.6
+ },
+ "kurchanskaya": {
+  "country": "russia",
+  "name": "Курчанская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 102995.0,
+  "z": 20780.2
+ },
+ "kurgan": {
+  "country": "russia",
+  "name": "Курган",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 166963.8,
+  "z": -82712.7
+ },
+ "kursk": {
+  "country": "russia",
+  "name": "Курск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 91396.1,
+  "z": -16073.8
+ },
+ "kushevskaya": {
+  "country": "russia",
+  "name": "Кущёвская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 113936.0,
+  "z": 10700.3
+ },
+ "kutaisi": {
+  "country": "georgia",
+  "name": "Кутаиси",
+  "region": "caucasus",
+  "src": "koenvh1",
+  "x": 164205.0,
+  "z": 43355.2
+ },
+ "kyzylorda": {
+  "country": "kazakhstan",
+  "name": "Кызылорда",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 206024.1,
+  "z": -37207.9
+ },
+ "labit": {
+  "country": "russia",
+  "name": "ЛАБЫТНАНГИ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 263638.0,
+  "z": -167195.0
+ },
+ "lanzhou": {
+  "country": "china",
+  "name": "Ланьчжоу",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 343001.2,
+  "z": -146358.9
+ },
+ "lazarevskoe": {
+  "country": "russia",
+  "name": "Лазаревское",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 114634.0,
+  "z": 34218.0
+ },
+ "lefkosa": {
+  "country": "kktc",
+  "name": "Lefkosa",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 102847.0,
+  "z": 103541.0
+ },
+ "lida": {
+  "country": "belarus",
+  "name": "Ліда",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 50463.5,
+  "z": -20712.3
+ },
+ "louhi": {
+  "country": "russia",
+  "name": "ЛОУХИ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 98410.5,
+  "z": -160764.0
+ },
+ "lubenka": {
+  "country": "kazakhstan",
+  "name": "Lubenka",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 172131.0,
+  "z": -20870.1
+ },
+ "lubim": {
+  "country": "russia",
+  "name": "ЛЮБИМ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 137000.0,
+  "z": -69614.7
+ },
+ "luki": {
+  "country": "russia",
+  "name": "Великие Луки",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 65110.6,
+  "z": -37441.8
+ },
+ "madaba": {
+  "country": "jordan",
+  "name": "Madaba",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 117547.0,
+  "z": 92957.8
+ },
+ "mafraq": {
+  "country": "jordan",
+  "name": "Mafraq",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 118322.0,
+  "z": 88451.3
+ },
+ "magadan": {
+  "country": "russia",
+  "name": "Магадан",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 219934.7,
+  "z": -325006.1
+ },
+ "makat": {
+  "country": "kazakhstan",
+  "name": "Makat",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 168706.0,
+  "z": -3459.6
+ },
+ "makhachkala": {
+  "country": "russia",
+  "name": "Махачкала",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 149193.7,
+  "z": 12109.9
+ },
+ "malatya": {
+  "country": "turkey",
+  "name": "Malatya",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 132117.0,
+  "z": 75566.1
+ },
+ "mamedovashel": {
+  "country": "russia",
+  "name": "Мамедова Щель",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 114909.0,
+  "z": 33592.1
+ },
+ "manzhouli": {
+  "country": "china",
+  "name": "Маньчжурия",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 282335.7,
+  "z": -220703.4
+ },
+ "mardin": {
+  "country": "turkey",
+  "name": "Mardin",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 149213.0,
+  "z": 82326.7
+ },
+ "mashhad": {
+  "country": "iran",
+  "name": "Мешхед",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 215632.4,
+  "z": 17467.9
+ },
+ "maykop": {
+  "country": "russia",
+  "name": "Майкоп",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 119350.0,
+  "z": 25626.8
+ },
+ "medved": {
+  "country": "russia",
+  "name": "Медвежьегорск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 67995.3,
+  "z": -77326.8
+ },
+ "mersin": {
+  "country": "turkey",
+  "name": "Mersin",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 109011.0,
+  "z": 90886.4
+ },
+ "minsk": {
+  "country": "belarus",
+  "name": "Минск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 58358.6,
+  "z": -22095.2
+ },
+ "mirni": {
+  "country": "russia",
+  "name": "МИРНЫЙ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 140414.0,
+  "z": -124148.0
+ },
+ "mitzpe": {
+  "country": "israel",
+  "name": "Mitzpe Ramon",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112703.0,
+  "z": 98894.4
+ },
+ "mogilev": {
+  "country": "belarus",
+  "name": "Магілёў",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 67307.6,
+  "z": -23216.2
+ },
+ "moroz": {
+  "country": "russia",
+  "name": "Посёлок им.МОРОЗОВА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 84915.5,
+  "z": -89885.1
+ },
+ "morozovsk": {
+  "country": "russia",
+  "name": "Морозовск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 118366.0,
+  "z": -4620.6
+ },
+ "moscow": {
+  "country": "russia",
+  "name": "Москва",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 89175.6,
+  "z": -39463.7
+ },
+ "mozir": {
+  "country": "belarus",
+  "name": "Мазыр",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 65983.0,
+  "z": -12548.9
+ },
+ "mstislavl": {
+  "country": "belarus",
+  "name": "Мсціслаў",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 71206.8,
+  "z": -26136.8
+ },
+ "mugla": {
+  "country": "turkey",
+  "name": "Mugla",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 73734.7,
+  "z": 86508.6
+ },
+ "muravlenko": {
+  "country": "russia",
+  "name": "МУРАВЛЕНКО",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 316763.0,
+  "z": -132389.0
+ },
+ "murmansk_rp": {
+  "country": "russia",
+  "name": "Мурманск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 100268.0,
+  "z": -199628.0
+ },
+ "nabatieh": {
+  "country": "lebanon",
+  "name": "Nabatieh",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113769.0,
+  "z": 83721.5
+ },
+ "nadim": {
+  "country": "russia",
+  "name": "НАДЫМ",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 296938.0,
+  "z": -155823.0
+ },
+ "nadzhigo": {
+  "country": "russia",
+  "name": "Наджиго",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 113926.0,
+  "z": 31726.3
+ },
+ "nakhodka": {
+  "country": "russia",
+  "name": "Находка",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 324509.7,
+  "z": -279495.6
+ },
+ "narj_mar": {
+  "country": "russia",
+  "name": "НАРЬЯН-МАР",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 190451.0,
+  "z": -179886.0
+ },
+ "nazareth": {
+  "country": "israel",
+  "name": "Nazareth",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113551.0,
+  "z": 87167.6
+ },
+ "netanya": {
+  "country": "israel",
+  "name": "Netanya",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 111696.0,
+  "z": 88953.3
+ },
+ "nevel": {
+  "country": "russia",
+  "name": "Невель",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 63689.5,
+  "z": -35678.8
+ },
+ "novgorod": {
+  "country": "russia",
+  "name": "Великий Новгород",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 65052.4,
+  "z": -49111.5
+ },
+ "novodmitr": {
+  "country": "russia",
+  "name": "Новодмитриевская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 108435.0,
+  "z": 24329.6
+ },
+ "novokuznetsk": {
+  "country": "russia",
+  "name": "Новокузнецк",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 221916.6,
+  "z": -130096.0
+ },
+ "novomoskovsk": {
+  "country": "russia",
+  "name": "НОВОМОСКОВСК",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 126999.0,
+  "z": -29424.0
+ },
+ "novorossiysk": {
+  "country": "russia",
+  "name": "Новороссийск",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 107984.3,
+  "z": 18213.4
+ },
+ "novosibirsk": {
+  "country": "russia",
+  "name": "Новосибирск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 208103.7,
+  "z": -122675.7
+ },
+ "nowaj_ladoga": {
+  "country": "russia",
+  "name": "НОВАЯ ЛАДОГА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 92082.3,
+  "z": -90590.7
+ },
+ "nowajgorod": {
+  "country": "russia",
+  "name": "Нижний Новгород",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 153748.0,
+  "z": -50223.6
+ },
+ "nukus": {
+  "country": "uzbekistan",
+  "name": "Нукус",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 194914.9,
+  "z": -11565.6
+ },
+ "obninsk": {
+  "country": "russia",
+  "name": "Обнинск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 85332.9,
+  "z": -35073.1
+ },
+ "okunev": {
+  "country": "russia",
+  "name": "ОКУНЕВ НОС",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 190984.0,
+  "z": -161445.0
+ },
+ "omsk": {
+  "country": "russia",
+  "name": "Омск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 187817.8,
+  "z": -98577.5
+ },
+ "onega": {
+  "country": "russia",
+  "name": "ОНЕГА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 124438.0,
+  "z": -132065.0
+ },
+ "ordu": {
+  "country": "turkey",
+  "name": "Ordu",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 131191.0,
+  "z": 52596.4
+ },
+ "orel": {
+  "country": "russia",
+  "name": "Орел",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 87658.2,
+  "z": -23228.0
+ },
+ "orenburg": {
+  "country": "russia",
+  "name": "Оренбург",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 150961.7,
+  "z": -45640.9
+ },
+ "orsha": {
+  "country": "belarus",
+  "name": "Орша",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 67891.2,
+  "z": -26320.7
+ },
+ "osh": {
+  "country": "kyrgyzstan",
+  "name": "Ош",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 245735.4,
+  "z": -40269.2
+ },
+ "osmaniye": {
+  "country": "turkey",
+  "name": "Osmaniye",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 122347.0,
+  "z": 86213.8
+ },
+ "osta": {
+  "country": "russia",
+  "name": "ОШТА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 112525.0,
+  "z": -98293.7
+ },
+ "ostashkov": {
+  "country": "russia",
+  "name": "Осташков",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 71691.7,
+  "z": -44016.8
+ },
+ "ozerni": {
+  "country": "russia",
+  "name": "ОЗЁРНЫЙ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 217915.0,
+  "z": -141016.0
+ },
+ "paporot": {
+  "country": "russia",
+  "name": "Папоротный",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 109833.0,
+  "z": 24922.3
+ },
+ "pavlodar": {
+  "country": "kazakhstan",
+  "name": "Павлодар",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 207510.9,
+  "z": -97404.0
+ },
+ "pavlovsk": {
+  "country": "russia",
+  "name": "Павловск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 106221.0,
+  "z": -14277.3
+ },
+ "pavlovskya": {
+  "country": "russia",
+  "name": "Павловская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 114559.0,
+  "z": 14678.2
+ },
+ "perm": {
+  "country": "russia",
+  "name": "Пермь",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 135236.4,
+  "z": -77498.5
+ },
+ "petropavlovsk": {
+  "country": "kazakhstan",
+  "name": "Петропавловск",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 178485.7,
+  "z": -88559.4
+ },
+ "petrozavodsk": {
+  "country": "russia",
+  "name": "Петрозаводск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 66815.9,
+  "z": -70284.8
+ },
+ "pinsk": {
+  "country": "belarus",
+  "name": "Пінск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 55678.1,
+  "z": -10592.7
+ },
+ "pleseck": {
+  "country": "russia",
+  "name": "ПЛЕСЕЦК",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 135887.0,
+  "z": -120336.0
+ },
+ "pole": {
+  "country": "russia",
+  "name": "Лодейное Поле",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 67409.2,
+  "z": -65013.9
+ },
+ "porkhov": {
+  "country": "russia",
+  "name": "Порхов",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 60948.5,
+  "z": -44020.6
+ },
+ "portsaid": {
+  "country": "egypt",
+  "name": "Port Said",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 101740.0,
+  "z": 97628.5
+ },
+ "priozersk": {
+  "country": "russia",
+  "name": "Приозерск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 56641.7,
+  "z": -63444.7
+ },
+ "ramallah": {
+  "country": "westbank",
+  "name": "Ramallah",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114230.0,
+  "z": 91507.8
+ },
+ "razmetelevo": {
+  "country": "russia",
+  "name": "Разметелево",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 62571.9,
+  "z": -57835.0
+ },
+ "region": {
+  "country": "bosnia",
+  "name": "Region Doboj",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 29390.5,
+  "z": 36927.0
+ },
+ "rgev": {
+  "country": "russia",
+  "name": "Ржев",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 77040.4,
+  "z": -39807.6
+ },
+ "rishon": {
+  "country": "israel",
+  "name": "Rishon LeZion",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 111850.0,
+  "z": 91479.3
+ },
+ "riyadh": {
+  "country": "saudi_arabia",
+  "name": "Эр-Рияд",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 192221.3,
+  "z": 111556.8
+ },
+ "rize": {
+  "country": "turkey",
+  "name": "Rize",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 152518.0,
+  "z": 50097.0
+ },
+ "roslavl": {
+  "country": "russia",
+  "name": "Рославль",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 77169.5,
+  "z": -25261.4
+ },
+ "rostov": {
+  "country": "russia",
+  "name": "Ростов-на-Дону",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 111701.0,
+  "z": 2270.2
+ },
+ "rutba": {
+  "country": "iraq",
+  "name": "Ar-Rutbah",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 137980.0,
+  "z": 80112.0
+ },
+ "ruwaished": {
+  "country": "jordan",
+  "name": "Ruwaished",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 127939.0,
+  "z": 84836.5
+ },
+ "safawi": {
+  "country": "jordan",
+  "name": "Safawi",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 123366.0,
+  "z": 88165.9
+ },
+ "sakarya": {
+  "country": "turkey",
+  "name": "Sakarya",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 85037.6,
+  "z": 52609.3
+ },
+ "salehard": {
+  "country": "russia",
+  "name": "САЛЕХАРД",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 265821.0,
+  "z": -164814.0
+ },
+ "samalut": {
+  "country": "egypt",
+  "name": "Samalut",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 77796.2,
+  "z": 116925.0
+ },
+ "samara": {
+  "country": "russia",
+  "name": "Самара",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 131844.0,
+  "z": -43956.2
+ },
+ "samarkand": {
+  "country": "uzbekistan",
+  "name": "Самарканд",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 230278.0,
+  "z": -18793.3
+ },
+ "samsun": {
+  "country": "turkey",
+  "name": "Самсун",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 123800.0,
+  "z": 49569.6
+ },
+ "sanliurfa": {
+  "country": "turkey",
+  "name": "Sanliurfa",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 137715.0,
+  "z": 85132.0
+ },
+ "saratov": {
+  "country": "russia",
+  "name": "Саратов",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 131600.0,
+  "z": -27910.0
+ },
+ "saratovskaya": {
+  "country": "russia",
+  "name": "Саратовская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112263.0,
+  "z": 24661.4
+ },
+ "sayda": {
+  "country": "lebanon",
+  "name": "Sayda",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112609.0,
+  "z": 82771.8
+ },
+ "segeja": {
+  "country": "russia",
+  "name": "СЕГЕЖА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 105497.0,
+  "z": -130835.0
+ },
+ "semey": {
+  "country": "kazakhstan",
+  "name": "Семей",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 223173.6,
+  "z": -99579.6
+ },
+ "severodvinsk": {
+  "country": "russia",
+  "name": "СЕВЕРОДВИНСК",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 133465.0,
+  "z": -144413.0
+ },
+ "severskaya": {
+  "country": "russia",
+  "name": "Северская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 107419.0,
+  "z": 23574.2
+ },
+ "shaumyan": {
+  "country": "russia",
+  "name": "Перевал Шаумянский[выс.512м]",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 114912.0,
+  "z": 28096.2
+ },
+ "shepsi": {
+  "country": "russia",
+  "name": "Шепси",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112407.0,
+  "z": 31511.7
+ },
+ "shiraz": {
+  "country": "iran",
+  "name": "Шираз",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 207306.8,
+  "z": 69959.2
+ },
+ "shlisse": {
+  "country": "russia",
+  "name": "ШЛИССЕЛЬБУРГ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 86487.5,
+  "z": -88299.0
+ },
+ "shlisselburg": {
+  "country": "russia",
+  "name": "Шлиссельбург",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 64110.6,
+  "z": -59343.8
+ },
+ "shymkent": {
+  "country": "kazakhstan",
+  "name": "Шымкент",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 228426.5,
+  "z": -37917.7
+ },
+ "siktivkar": {
+  "country": "russia",
+  "name": "Сыктывкар",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 182778.0,
+  "z": -99818.3
+ },
+ "sinop": {
+  "country": "turkey",
+  "name": "Sinop",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114305.0,
+  "z": 44999.6
+ },
+ "sirnak": {
+  "country": "turkey",
+  "name": "Sirnak",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 160115.0,
+  "z": 82836.8
+ },
+ "sivas": {
+  "country": "turkey",
+  "name": "Sivas",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 126365.0,
+  "z": 63630.6
+ },
+ "slavonski": {
+  "country": "croatia",
+  "name": "Slavonski Brod",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 27254.4,
+  "z": 32173.4
+ },
+ "slavyansk": {
+  "country": "russia",
+  "name": "Славянск-на-Кубани",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 106129.0,
+  "z": 20505.1
+ },
+ "slonim": {
+  "country": "belarus",
+  "name": "Слонім",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 51384.8,
+  "z": -16056.8
+ },
+ "sluck": {
+  "country": "belarus",
+  "name": "Слуцк",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 59477.4,
+  "z": -16285.8
+ },
+ "smolensk": {
+  "country": "russia",
+  "name": "Смоленск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 73118.6,
+  "z": -29374.4
+ },
+ "sochi": {
+  "country": "russia",
+  "name": "Сочи",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 117727.9,
+  "z": 21693.4
+ },
+ "sortavala": {
+  "country": "russia",
+  "name": "Сортавала",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 58195.0,
+  "z": -66991.9
+ },
+ "soviet": {
+  "country": "russia",
+  "name": "СОВЕТСКИЙ",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 260169.0,
+  "z": -104221.0
+ },
+ "sovkvadje": {
+  "country": "russia",
+  "name": "Совет-Квадже",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112655.0,
+  "z": 32270.0
+ },
+ "starom": {
+  "country": "russia",
+  "name": "Старомышастовская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 110595.0,
+  "z": 10525.0
+ },
+ "stavropol": {
+  "country": "russia",
+  "name": "Ставрополь",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 129707.0,
+  "z": 20992.8
+ },
+ "stepanovo": {
+  "country": "russia",
+  "name": "СТЕПАНОВО",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 150866.0,
+  "z": -69625.2
+ },
+ "suez": {
+  "country": "egypt",
+  "name": "Суэц",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 108352.2,
+  "z": 107720.4
+ },
+ "suoyarvi": {
+  "country": "russia",
+  "name": "Суоярви",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 62996.3,
+  "z": -73603.1
+ },
+ "surgut": {
+  "country": "russia",
+  "name": "Сургут",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 162100.2,
+  "z": -123321.7
+ },
+ "taba": {
+  "country": "egypt",
+  "name": "Taba",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114517.0,
+  "z": 104701.0
+ },
+ "tabriz": {
+  "country": "iran",
+  "name": "Тебриз",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 156343.5,
+  "z": 39842.2
+ },
+ "tambov": {
+  "country": "russia",
+  "name": "Тамбов",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 107369.0,
+  "z": -28733.2
+ },
+ "taraz": {
+  "country": "kazakhstan",
+  "name": "Тараз",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 231660.0,
+  "z": -45435.9
+ },
+ "tashkent": {
+  "country": "uzbekistan",
+  "name": "Ташкент",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 231419.3,
+  "z": -32540.5
+ },
+ "tbilisi": {
+  "country": "georgia",
+  "name": "Тбилиси",
+  "region": "caucasus",
+  "src": "koenvh1",
+  "x": 174312.0,
+  "z": 44038.1
+ },
+ "teberda": {
+  "country": "russia",
+  "name": "Теберда",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 125536.0,
+  "z": 32088.4
+ },
+ "tehran": {
+  "country": "iran",
+  "name": "Тегеран",
+  "region": "middle_east",
+  "src": "lambert",
+  "x": 184206.6,
+  "z": 41392.4
+ },
+ "telaviv": {
+  "country": "israel",
+  "name": "Тель-Авив",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 111764.0,
+  "z": 90591.5
+ },
+ "temruk": {
+  "country": "russia",
+  "name": "Темрюк",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 102279.0,
+  "z": 20421.6
+ },
+ "tiberias": {
+  "country": "israel",
+  "name": "Tiberias",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114292.0,
+  "z": 86046.6
+ },
+ "ticoreck": {
+  "country": "russia",
+  "name": "Тихорецк",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 117087.0,
+  "z": 16227.8
+ },
+ "timashevsk": {
+  "country": "russia",
+  "name": "Тимашевск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 110411.0,
+  "z": 17786.7
+ },
+ "tixwin": {
+  "country": "russia",
+  "name": "ТИХВИН",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 312750.0,
+  "z": -103024.0
+ },
+ "tokat": {
+  "country": "turkey",
+  "name": "Tokat",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 123591.0,
+  "z": 59485.6
+ },
+ "tomsk": {
+  "country": "russia",
+  "name": "Томск",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 205037.0,
+  "z": -132756.3
+ },
+ "tosno": {
+  "country": "russia",
+  "name": "Тосно",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 63880.8,
+  "z": -54082.9
+ },
+ "trabzon": {
+  "country": "turkey",
+  "name": "Трабзон",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 146128.0,
+  "z": 53228.3
+ },
+ "tripolilb": {
+  "country": "lebanon",
+  "name": "Tripoli",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 113601.0,
+  "z": 77400.8
+ },
+ "tuapse": {
+  "country": "russia",
+  "name": "Туапсе",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 112491.0,
+  "z": 29603.4
+ },
+ "tula": {
+  "country": "russia",
+  "name": "Тула",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 91217.5,
+  "z": -32713.7
+ },
+ "turkmenbashi": {
+  "country": "turkmenistan",
+  "name": "Туркменбаши",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 178153.0,
+  "z": 15911.1
+ },
+ "tver": {
+  "country": "russia",
+  "name": "Тверь",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 81110.4,
+  "z": -43874.4
+ },
+ "tyr": {
+  "country": "lebanon",
+  "name": "Tyr",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 112294.0,
+  "z": 83905.7
+ },
+ "tyumen": {
+  "country": "russia",
+  "name": "Тюмень",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 161159.2,
+  "z": -90508.1
+ },
+ "ufa": {
+  "country": "russia",
+  "name": "Уфа",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 144526.0,
+  "z": -61426.4
+ },
+ "ugorsk": {
+  "country": "russia",
+  "name": "ЮГОРСК",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 258616.0,
+  "z": -103254.0
+ },
+ "uholovo": {
+  "country": "russia",
+  "name": "УХОЛОВО",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 138437.0,
+  "z": -25084.7
+ },
+ "ukolok": {
+  "country": "russia",
+  "name": "УКОЛОК",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 144325.0,
+  "z": -114621.0
+ },
+ "ulaanbaatar": {
+  "country": "mongolia",
+  "name": "Улан-Батор",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 282502.8,
+  "z": -180204.9
+ },
+ "ulan_ude": {
+  "country": "russia",
+  "name": "Улан-Удэ",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 261754.5,
+  "z": -189067.7
+ },
+ "uralsk": {
+  "country": "kazakhstan",
+  "name": "Уральск",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 158495.0,
+  "z": -24950.6
+ },
+ "urengoi": {
+  "country": "russia",
+  "name": "НОВЫЙ УРЕНГОЙ",
+  "region": "east_asia",
+  "src": "koenvh1",
+  "x": 318870.0,
+  "z": -163063.0
+ },
+ "urumqi": {
+  "country": "china",
+  "name": "Урумчи",
+  "region": "east_asia",
+  "src": "lambert",
+  "x": 270549.9,
+  "z": -101374.7
+ },
+ "usak": {
+  "country": "turkey",
+  "name": "Usak",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 78819.8,
+  "z": 74670.8
+ },
+ "ussuriysk": {
+  "country": "russia",
+  "name": "Уссурийск",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 319062.7,
+  "z": -275299.5
+ },
+ "ust_kamenogorsk": {
+  "country": "kazakhstan",
+  "name": "Усть-Каменогорск",
+  "region": "central_asia",
+  "src": "lambert",
+  "x": 230630.3,
+  "z": -104935.2
+ },
+ "ust_labinsk": {
+  "country": "russia",
+  "name": "Усть-Лабинск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 115959.0,
+  "z": 21106.1
+ },
+ "ust_usa": {
+  "country": "russia",
+  "name": "УСТЬ-УСА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 217085.0,
+  "z": -156977.0
+ },
+ "ustcil": {
+  "country": "russia",
+  "name": "УСТЬ-ЦИЛЬМА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 188194.0,
+  "z": -148752.0
+ },
+ "ustdjeguta": {
+  "country": "russia",
+  "name": "Усть-Джегута",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 126332.0,
+  "z": 28055.2
+ },
+ "uxta": {
+  "country": "russia",
+  "name": "УХТА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 200562.0,
+  "z": -122023.0
+ },
+ "valday": {
+  "country": "russia",
+  "name": "Валдай",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 70492.6,
+  "z": -49050.0
+ },
+ "van": {
+  "country": "turkey",
+  "name": "Ван",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 168724.0,
+  "z": 71768.5
+ },
+ "varen": {
+  "country": "russia",
+  "name": "Варениковская",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 103754.0,
+  "z": 21970.1
+ },
+ "velig": {
+  "country": "russia",
+  "name": "Велиж",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 68466.5,
+  "z": -34541.6
+ },
+ "velik": {
+  "country": "russia",
+  "name": "ВЕЛИКОВИСОЧНОЕ",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 65052.4,
+  "z": -49111.5
+ },
+ "verhnebak": {
+  "country": "russia",
+  "name": "Верхнебаканский",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 103633.0,
+  "z": 23438.5
+ },
+ "vitebsk": {
+  "country": "belarus",
+  "name": "Витебск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 65443.4,
+  "z": -32173.2
+ },
+ "vladikavkaz": {
+  "country": "russia",
+  "name": "Владикавказ",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 138236.8,
+  "z": 16852.8
+ },
+ "vladimir": {
+  "country": "russia",
+  "name": "Владимир",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 95808.6,
+  "z": -45919.0
+ },
+ "vladivostok": {
+  "country": "russia",
+  "name": "Владивосток",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 322999.0,
+  "z": -275197.6
+ },
+ "volgograd": {
+  "country": "russia",
+  "name": "Волгоград",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 128129.0,
+  "z": -11174.1
+ },
+ "volkovysk": {
+  "country": "belarus",
+  "name": "Ваўкавыск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 49939.8,
+  "z": -15854.0
+ },
+ "volochyok": {
+  "country": "russia",
+  "name": "Вышний Волочек",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 75473.5,
+  "z": -46654.9
+ },
+ "vologda": {
+  "country": "russia",
+  "name": "ВОЛОГДА",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 98432.1,
+  "z": -183998.0
+ },
+ "volokolamsk": {
+  "country": "russia",
+  "name": "Волоколамск",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 82679.4,
+  "z": -40014.5
+ },
+ "volzhskiy": {
+  "country": "russia",
+  "name": "Волжский",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 131991.0,
+  "z": -10459.7
+ },
+ "vorkuta": {
+  "country": "russia",
+  "name": "ВОРКУТА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 251913.0,
+  "z": -176673.0
+ },
+ "voronezh": {
+  "country": "russia",
+  "name": "Воронеж",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 102488.0,
+  "z": -19897.4
+ },
+ "vuktil": {
+  "country": "russia",
+  "name": "ВУКТЫЛ",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 226864.0,
+  "z": -132598.0
+ },
+ "vyazma": {
+  "country": "russia",
+  "name": "Вязьма",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 78418.8,
+  "z": -33964.8
+ },
+ "vzletnyy": {
+  "country": "russia",
+  "name": "Vzletnyy",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 137243.0,
+  "z": -27391.7
+ },
+ "witegra": {
+  "country": "russia",
+  "name": "ВЫТЕГРА",
+  "region": "ural_sib",
+  "src": "koenvh1",
+  "x": 116731.0,
+  "z": -100634.0
+ },
+ "yakutsk": {
+  "country": "russia",
+  "name": "Якутск",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 214700.6,
+  "z": -264580.1
+ },
+ "yaroslavl": {
+  "country": "russia",
+  "name": "Ярославль",
+  "region": "eu_ru",
+  "src": "lambert",
+  "x": 91358.6,
+  "z": -53329.4
+ },
+ "yekaterinburg": {
+  "country": "russia",
+  "name": "Екатеринбург",
+  "region": "ural_sib",
+  "src": "lambert",
+  "x": 150132.3,
+  "z": -79638.7
+ },
+ "yerevan": {
+  "country": "armenia",
+  "name": "Ереван",
+  "region": "caucasus",
+  "src": "lambert",
+  "x": 144113.9,
+  "z": 32111.6
+ },
+ "yozgat": {
+  "country": "turkey",
+  "name": "Yozgat",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114077.0,
+  "z": 63358.8
+ },
+ "yukhnov": {
+  "country": "russia",
+  "name": "Юхнов",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 80491.7,
+  "z": -30929.9
+ },
+ "yuzhno_sakhalinsk": {
+  "country": "russia",
+  "name": "Южно-Сахалинск",
+  "region": "fareast",
+  "src": "lambert",
+  "x": 296393.2,
+  "z": -316003.6
+ },
+ "zahle": {
+  "country": "lebanon",
+  "name": "Zahle",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 114997.0,
+  "z": 80176.0
+ },
+ "zarka": {
+  "country": "jordan",
+  "name": "Zarka",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 118257.0,
+  "z": 90744.4
+ },
+ "zelenoborsky": {
+  "country": "russia",
+  "name": "Зеленоборский",
+  "region": "eu_ru",
+  "src": "koenvh1",
+  "x": 57673.2,
+  "z": -93488.3
+ },
+ "zhympity": {
+  "country": "kazakhstan",
+  "name": "Zhympity",
+  "region": "central_asia",
+  "src": "koenvh1",
+  "x": 165239.0,
+  "z": -19368.3
+ },
+ "zonguldak": {
+  "country": "turkey",
+  "name": "Zonguldak",
+  "region": "middle_east",
+  "src": "koenvh1",
+  "x": 92348.5,
+  "z": 48074.3
+ }
+}

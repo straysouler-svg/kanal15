@@ -316,6 +316,10 @@ def main(variant):
     rel_f = ROOT / "map" / "actor_relations.json"
     if rel_f.exists():
         shutil.copy2(rel_f, out / "map" / "actor_relations.json")
+    # 03.12 (мега-сборка): города модовых карт — world.ext_cities (без файла off-map как раньше)
+    ext_f = ROOT / "map" / "cities_ext.json"
+    if ext_f.exists():
+        shutil.copy2(ext_f, out / "map" / "cities_ext.json")
     shutil.copy2(ROOT / "music" / "CREDITS.md", out / "CREDITS.md")
     # 25.11: music/ в поставку уходит сжатым (opus 56k mono, как audio/, но битрейт под «фон
     # под тангентой» — радио-цепочка cab_bed всё равно режет полосу 300–3000 Гц). wav — в git,

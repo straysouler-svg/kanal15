@@ -36,7 +36,8 @@ CABS_MAX = 8                # 29.11 (аудит B.8): LRU магнитол — �
 # 26.11 (стрим #16, 21:36 и 21:42 — «Петровне патефон громко»): персональный гейн владельца
 # магнитолы поверх BED_LEVEL. Только тем, кого Шеф назвал по имени; остальные — 1.0.
 # 30.11 (стрим #20, заметка #13): музыка проезжих «foreign» — −5.2 дБ (0.55): в глубине кабины, не в ухе.
-OWNER_GAIN = {"petrovna": 0.6, "foreign": 0.55}
+# 03.12 (разбор стрима #22): Палычу (ment) — те же 0.6, что Петровне: его магнитола тоже лезла в ухо.
+OWNER_GAIN = {"petrovna": 0.6, "ment": 0.6, "foreign": 0.55}
 # 26.11 (стрим #16, 21:38 — «Петровна, убавь музыку», идея Дмитрия): персональный duck —
 # магнитола адресата стихает до DUCK_GAIN. Простая обратимая механика: duck на N минут
 # (по умолчанию) или до «вруби обратно» (unduck). Уровень duck ВЫВЕРЕН на глаз от BED_LEVEL,
@@ -100,16 +101,24 @@ def cabs():
         return {k: {"pos": v["pos"], "len": len(v["buf"])} for k, v in _state["cabs"].items()}
 
 
-def _music_raw(style, seed):
-    """Сырой трек стиля на владельца (зерно от owner+style) — выбор один раз, не на реплику.
+def _music_raw_named(style, seed):
+    """-> (сырой трек, имя файла) или (None, None): трек стиля на владельца (зерно от owner+style) —
+    выбор один раз, не на реплику. 03.12: имя файла нужно для лога «трек <owner>: <style>/<file>».
     29.11 (аудит B.8): cache=False — сырой трек нужен один раз (обработанная копия живёт в нашем
     LRU-кэше магнитол), в cab_extras._REC десятки МБ не копим."""
     import cab_extras
     files = cab_extras._recordings(style)
     if not files:
-        return None
+        return None, None
     f = files[int(np.random.default_rng(seed).integers(0, len(files)))]
-    return cab_extras._load(f, cache=False)
+    return cab_extras._load(f, cache=False), f.name
+
+
+def _music_raw(style, seed):
+    """Сырой трек стиля (только массив — прежний контракт для cab_bed_stand/render_check);
+    имя файла отдаёт _music_raw_named."""
+    arr, _ = _music_raw_named(style, seed)
+    return arr
 
 
 def _ambient_raw():
@@ -248,8 +257,11 @@ def _cab_for(owner_key, kind, style):
             kind, style = "music", "road_all"
         else:
             kind, style = "ambient", None
-    raw = _music_raw(style, abs(hash((owner_key, style))) % 2**32) if kind == "music" \
-        else _ambient_raw()
+    fname = None
+    if kind == "music":
+        raw, fname = _music_raw_named(style, abs(hash((owner_key, style))) % 2**32)
+    else:
+        raw = _ambient_raw()
     if raw is None:
         raw = _ambient_raw()
     cab = {"buf": radio_chain(raw), "pos": 0}
@@ -260,6 +272,9 @@ def _cab_for(owner_key, kind, style):
             old, _ = _state["cabs"].popitem(last=False)
             _event(f"cab:evict:{old}")
         _event(f"cab:{owner_key}:{kind}")
+    if kind == "music" and fname:
+        # 03.12 (разбор стрима #22): какой трек достался магнитоле — один раз при создании
+        log(f"трек {owner_key}: {style}/{fname}")
     return cab
 
 

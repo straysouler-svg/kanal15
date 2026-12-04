@@ -47,6 +47,7 @@ import soundfile as sf  # noqa: E402
 
 from report_log import pick_log_fragment, mask_speech  # noqa: E402  # P0-3 (19.11): фрагмент журнала для отчёта — чистый модуль; 29.11 (аудит A.14): mask_speech — единая маскировка слов игрока
 import streampeek  # noqa: E402  # 19.11 (stream_viewers_pilot): счётчик зрителей YouTube — модуль, в рации только узкий вызов (урок 9)
+import streamchat  # noqa: E402  # 02.12 (stream_chat_reply_pilot): «Чат отвечает трассе» — чат Twitch/YouTube -> эфир (только stdlib, анонимно)
 import voicedsp  # noqa: E402  # 22.11: DSP-модуль голосов проезжих (только foreign.*/streambot/night_mystic, пилот voicedsp_pilot)
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent   # next to CB-Radio.exe when frozen
@@ -208,6 +209,14 @@ DEFAULT_CFG = {
     "stream_news_pilot": False,    # 19.11: в режиме стрима каждые 15-25 мин голосовое buh/stream_news (раз за сессию)
     "stream_viewers_pilot": False, # 19.11: бухгалтерия комментирует зрителей YouTube (пул buh/viewers, события из streampeek.py)
     "stream_donate_pitch_pilot": False,  # 19.11: питч донатов (пулы buh/donate_pitch/*, решения в streampeek.pitch_tick)
+    "stream_chat_reply_pilot": False,  # 02.12: «Чат отвечает трассе» — обращения зрителей Twitch/YouTube
+                                       # по позывным и «!»-команды -> голосовой конвейер (streamchat.py);
+                                       # ответы как гостю (GUEST_QUIET): дружба/настроение игрока не меняются
+    "twitch_channel": "",              # 02.12: канал Twitch для анонимного IRC-чтения (пусто = не читать)
+    "stream_chat_cool_s": 35,          # 02.12: глобальный кулдаун ответов чату, настоящие секунды
+    "stream_chat_user_cool_s": 120,    # 02.12: кулдаун на одного зрителя, настоящие секунды
+    "stream_chat_ad_cool_s": 300,      # 02.12: кулдаун «!реклама», настоящие секунды
+    "stream_chat_allow_roast": True,   # 02.12: False — грубость/подколки зрителей (rude/mock/swear) игнорируются
     "stream_banter_min_s": 90,     # 20.11 (стрим #11, второй запрос «совсем молчали»): интервал обращений 90-150 с
     "stream_banter_max_s": 150,    # (было 120-240; бантер звучит ТОЛЬКО в режиме стрима, обычная езда не задета)
     "stream_banter_cool_s": [120, 240],   # 20.11: кулдаун на актёра после обращения (было 180-360)
@@ -965,8 +974,9 @@ class PTT:
             self.was_playing, self.cut = PLAYER.playing, PLAYER.speaker
         if PLAYER.playing:
             sd.stop()        # you can't hear the channel while you transmit
-        if (PLAYER.cfg or {}).get("ads_pilot"):
+        if (PLAYER.cfg or {}).get("ads_pilot") or (PLAYER.cfg or {}).get("stream_chat_reply_pilot"):
             # 29.11 (аудит B.10): реклама ads играет мимо PLAYER (sd.play напрямую) — тангентой глушим и её
+            # 02.12 (ревью чат-пилота): «!реклама» из чата играет при ads_pilot=False — глушим и тогда
             try:
                 import ads
                 ads.stop()
@@ -1106,6 +1116,19 @@ def _json(path):
         return None
     _JSON_CACHE[path] = (mt, data)
     return data
+
+
+class _LazyActors(dict):
+    """actors-словарь phrases json, лениво (02.12, stream_chat_reply_pilot: подпись адресата
+    чат-ответа в оверлее). На импорте файла фраз может ещё не быть — читаем при первом обращении."""
+
+    def get(self, key, default=None):
+        if not self:
+            self.update((_json(PHRASES_JSON) or {}).get("actors", {}) or {})
+        return dict.get(self, key, default)
+
+
+ACTORS = _LazyActors()
 
 
 def actors_of(item):
@@ -1611,13 +1634,15 @@ def mood_name(actor):
     return "?"
 
 
-def mood_nudge(actor, d, why):
+def mood_nudge(actor, d, why, announce=True):
     """Cheer a driver up (+) or spoil his mood (-); a change shows on the stream overlay and,
-    1.33, queues a spoken mood marker (reactions/mood_mark/<mood>) — the player HEARS the mood."""
+    1.33, queues a spoken mood marker (reactions/mood_mark/<mood>) — the player HEARS the mood.
+    announce=False (03.12, разбор стрима #22): маркер в MARK_Q не ставим — обида из rude/mock
+    только что прозвучала строкой «обиделся — молчит N мин», grumpy-маркер сразу после неё лишний."""
     if not BONDS or GUEST_QUIET[0]:
         return
     ch = BONDS.nudge(actor, d, why)
-    if ch:
+    if ch and announce:
         MARK_Q.append((actor, ch[1]))
     if not ch or not OVERLAY:
         return
@@ -2641,7 +2666,8 @@ class Operator:
         # 15.11 (user): «Заметка: …» — служебная диктовка себе: пишется в notes.log, в эфир НЕ идёт,
         # дружбу не трогает (случай 15.11: надиктованные задачи ушли Сове и дали +2 дружбы).
         # 27.11 (стрим #18): детект — по слову «заметка» в любом месте реплики, не только в начале
-        note = note_of(text)
+        # 02.12 (ревью чат-пилота): гость/чат (GUEST_QUIET) в личный notes.log НЕ пишет
+        note = None if GUEST_QUIET[0] else note_of(text)
         if note is not None:
             self._write_note(note, text, t_rel, lid)
             self.multi = False
@@ -2887,16 +2913,19 @@ class Operator:
         # Давно молчали (>=10 с) — «потянулся, взял тангенту»; недавно отвечали — «тангента в руке».
         # Обе ветки (heard и без микрофона) — это про хват, не про STT; max(now, t_rel + delay) не тронут.
         delay = random.uniform(1.8, 2.2) if now - self.last_answer_t >= 10 else random.uniform(1.65, 1.95)
-        if heard and text and intent != "hush" and time.monotonic() < HUSH_UNTIL[0]:
+        if heard and text and intent != "hush" and not GUEST_QUIET[0] \
+                and time.monotonic() < HUSH_UNTIL[0]:
             HUSH_UNTIL[0] = 0.0                          # сам заговорил — тишина кончилась
             HUSH_BACK[0] = None                          # «кто возвращается первым» больше не играет
             log("тишина снята: игрок заговорил")
         self.said_text = text                            # для «передай»: «привет от…» ловим по форме реплики
-        if heard and text and time.monotonic() < CARE_WIN[0] and self._care_answer(text):
+        if heard and text and not GUEST_QUIET[0] and time.monotonic() < CARE_WIN[0] \
+                and self._care_answer(text):             # гость/чат личное окно CARE_WIN не закрывает
             self.pending = None                          # ответ на «ты как, не спишь?» обработан — двойного ответа нет
             return
         self.pending = (max(now, t_rel + delay), group, kind, prefer, who) if kind else None
-        if intent == "bye":
+        if intent == "bye" and not GUEST_QUIET[0]:
+            # 02.12 (ревью чат-пилота): «пока» из чата/от гостя не закрывает эфир игрока
             self.on_air = False                          # you left the channel: next time they greet you again
 
     def due(self):
@@ -2915,7 +2944,7 @@ class Operator:
         else:
             order = ([prefer] if prefer in here else []) + random.sample(here, len(here))
         for a in order:
-            g = w.goal(a)
+            g = w.goal(a, has_pool=lambda c: any(x[0] == a for x in reaction_pool("lane", c)))
             pool = [x for x in reaction_pool("lane", g) if x[0] == a] if g else []
             if pool:
                 actor, wav = pool[0]
@@ -3172,7 +3201,15 @@ class Operator:
             random.shuffle(near)
             for a in near:
                 pick = line_of("intent", "radio_check", a)
-                if pick and PLAYER.file(pick[1], a) == "ok":
+                if not pick:
+                    continue
+                r = PLAYER.file(pick[1], a)
+                if r in ("ptt", "paused"):
+                    # 03.12 (разбор стрима #22): обрыв фолбэка тангентой/паузой — это НЕ «ответили 0»:
+                    # без kerchunk и без строки «никого в зоне» (как обрыв основного цикла выше)
+                    log(f"перекличка прервана ({'ты нажал тангенту' if r == 'ptt' else 'пауза'}), ответили {done}")
+                    return
+                if r == "ok":
                     self.rollcalled[a] = time.monotonic() + random.uniform(120, 180)
                     self.deck.on_air.add(a)
                     self.on_air = True
@@ -3417,8 +3454,8 @@ class Operator:
         """«передай» (2.1): адресат в зоне, игрок здоровается с ним или просит передать ->
         ответ адресата, обоим +2 дружбы, поручение закрыто."""
         e = QUEST_ST.get("errand")
-        if not e:
-            return False
+        if not e or GUEST_QUIET[0]:
+            return False                     # гость/чат личное поручение игрока не закрывает
         to = e["to"]
         if self.deck.allowed is not None and to not in self.deck.allowed:
             return False
@@ -3573,6 +3610,30 @@ class Operator:
             warm = getattr(self, "pending_warm", False)
             self.pending_warm = False
             return self.foreign_reply(kind, warm=warm)
+        if group == "viewer":
+            # 02.12 (stream_chat_reply_pilot): озвученный пул reactions.viewer — ответ зрителю
+            # чата (reply), подкол стримера (roast_driver) или четвёртая стена (fourth_wall).
+            # Чистая ветка: bond_add/mood_nudge/_maybe_cross/_maybe_hook НЕ выполняются (return).
+            if who != "buh" and (self.deck.allowed is None or who not in self.deck.allowed
+                                 or self.deck.offline(who)):
+                return
+            if who == "buh":
+                pool = [x for x in reaction_pool("viewer", kind) if x[0] == "buh"]
+                if not pool:
+                    return
+                pick = random.choice(fresh_first(pool))
+                if PLAYER.file(pick[1], "buh") == "ok":
+                    heard(pick[1])
+                    log(f"ответ: viewer/{kind} (buh)")
+                return
+            pick = line_of("viewer", kind, who)
+            if pick is None:
+                return
+            if PLAYER.file(pick[1], who) == "ok":
+                self.deck.on_air.add(who)
+                self.on_air = True
+                log(f"ответ: viewer/{kind} ({who})")
+            return
         if group == "intent" and kind in SECRET_KINDS:
             if kind == "stream":
                 # 17.11: старая пасхалка «stream» слита с режимом стрима. Пилот вкл (сюда обычно не
@@ -3941,7 +4002,9 @@ class Operator:
                 LAST_OFFENDED[actor] = time.monotonic()
                 log(f"  {actor} обиделся — молчит {sulk / 60:.0f} мин")
                 bond_add(actor, -25 if kind == "rude" else -15, "грубость" if kind == "rude" else "унижение")
-                mood_nudge(actor, -2 if kind == "rude" else -1, "грубость" if kind == "rude" else "унижение")
+                # 03.12: без grumpy-маркера вслед — строка «обиделся — молчит» уже сказала всё
+                mood_nudge(actor, -2 if kind == "rude" else -1,
+                           "грубость" if kind == "rude" else "унижение", announce=False)
                 return
             if group in ("intent", "player", "graf") and kind not in ("not_heard", "interrupt", "click", "already", "swear"):
                 bond_add(actor, 3 if kind in ("thanks", "praise") else 2 if who == actor else 1, kind)
@@ -3951,12 +4014,15 @@ class Operator:
                 sup = getattr(self, "support", False)
                 low = BONDS and BONDS.mood(actor) in ("tired", "grumpy")
                 mood_nudge(actor, 2 if sup and low else 1, "поддержка" if sup else kind)
-                if sup:
+                if sup and not GUEST_QUIET[0]:
                     self._kofe_on_support()          # 22.11: счётчик поддержки арки «кофе»
-            if group == "player" and kind == "news":
+            if group == "player" and kind == "news" and not GUEST_QUIET[0]:
                 self._news_heard(actor)              # 22.11: день новости для news_followup
             self._maybe_cross(actor, group)
-            self._maybe_hook(actor, group, kind, who, evaded)
+            if not GUEST_QUIET[0]:
+                # 02.12 (чат-пилот): зацепки из библии — только игроку; гость/чат (GUEST_QUIET)
+                # счётчики арок и hooks не трогают (как bond_add/mood_nudge выше)
+                self._maybe_hook(actor, group, kind, who, evaded)
 
     HOOK_P = 0.5
     HOOK_P_HOW = 0.25        # «как дела» — самый частый вопрос эфира, шанс ниже (ревью 15.11)
@@ -4148,9 +4214,10 @@ BREAK_PHASE_S = (1200.0, 2400.0)     # 20–40 минут на фазу (нас�
 BREAK_DEFECTS = ("печка", "рессора", "свечи", "аккум", "резина")
 BREAK_DEFECTS_VITEK = ("аккум", "свечи")
 FLARE_COOL = [0.0]        # 22.11 (драфт §7.7): перепалки flare — не чаще 1 ответа в 10 мин
-_next_mystic = [time.monotonic() + random.uniform(300, 600)]
+_next_mystic = [time.monotonic() + random.uniform(180, 360)]
 # 25.11: первая попытка НЕ мгновенно при старте (game_min ещё None и окно 00:00 открывалось фальшиво) —
-# штатный кулдаун от старта процесса, дальше таймер перебивается обычным random.uniform(300, 600)
+# штатный кулдаун от старта процесса, дальше таймер перебивается обычным random.uniform(180, 360)
+# (03.12, разбор стрима #22: интервал 300–600 -> 180–360 — байки чаще в окне 00-04)
 # 22.11: следующая попытка ночного мистика (night_mystic/ru, окно 00-04 игр.)
 # 23.11 (автобусный DLC): вентили пулов reactions/bus (настоящие секунды); tease 40-60 мин, respect 25-45 мин
 _next_bus_tease = [0.0]
@@ -5100,6 +5167,14 @@ def _report_prev_crash():
         pass
 
 
+def _is_stream_buh(kind):
+    """03.12 (разбор стрима #22): голосовая бухгалтерия режима стрима? Чистый предикат для чистки
+    buh_q/net_q при выключении режима: приветствие/новости/зрители/чат/подписчики/superchat/питчи.
+    Обычные голосовые (штрафы) и «donation» (отложенный донат) — НЕ стрим-бухгалтерия, не трогаем."""
+    return kind in ("stream_greet", "stream_news", "subs", "superchat") \
+        or kind.startswith(("viewers__", "chat__", "donate_pitch__"))
+
+
 def main(argv):
     global TRAY_STATE, OVERLAY, GUEST_HOOK
     if WINDOWLESS or sys.stderr is None:      # 20.11 (стрим #11): print в умирающую консоль ронял рацию
@@ -5654,6 +5729,7 @@ def main(argv):
     next_ears_watch = 0.0    # 29.11 (аудит A.8): периодическая проверка живости микрофонного потока (monotonic)
     no_game_since = None     # 29.11 (аудит A.10): игра закрыта дольше 10 с — отпускаем shared-memory view
     job_t = 0.0
+    raw_job_dest = ""            # 03.12 (мега-сборка): сырой id города заказа из телеметрии (для ads city_id)
     hired_seen = set(deck.st.get("hired_seen") or [])   # твои водители, о которых уже докладывали;
                                                         # запоминаются в state.json между сессиями (24.11)
     hq, last_hired = [], -1e9   # hired drivers to put on air: (due, id, "loaded"|"empty", noticed)
@@ -5702,23 +5778,53 @@ def main(argv):
     # Вызовы streampeek сериализованы внутри одного этого потока (как раньше — главным циклом).
     import queue as _queue_mod
     net_q, net_req = _queue_mod.Queue(), _queue_mod.Queue()
+    # 02.12 (stream_chat_reply_pilot): сообщения чата Twitch/YouTube из сетевого потока -> главный
+    # цикл; маршрутизатор решает, КОМУ отвечать (позывной/«!»-команда), и держит кулдауны.
+    # Кулдауны фиксирует commit() только после реальной постановки ответа в эфир.
+    chat_q = _queue_mod.Queue()
+    chat_router = streamchat.ChatRouter(global_cool_s=float(cfg.get("stream_chat_cool_s", 35)),
+                                        user_cool_s=float(cfg.get("stream_chat_user_cool_s", 120)),
+                                        ad_cool_s=float(cfg.get("stream_chat_ad_cool_s", 300)),
+                                        allow_roast=bool(cfg.get("stream_chat_allow_roast", True)))
 
     def _net_worker():
         nxt = {"viewers": 60.0, "chat": 90.0, "subs": 120.0, "sc": 150.0,   # прежние next_*_poll (monotonic)
                "pitch": 200.0, "don": 60.0}
         da_fails = 0             # 20.11 (стрим #11): подряд идущие сетевые сбои DA -> экспоненциальный бэкофф
+        tw_reader, tw_channel = None, ""   # 02.12 (stream_chat_reply_pilot): анонимный IRC-ридер Twitch
+        tw_bad = ""                        # битый канал из конфига: не пересоздавать ридер и не спамить
+                                           # лог, пока значение twitch_channel не изменится (ревью 02.12)
         while True:
             try:
                 try:                             # заявки главного цикла (фронт включения режима стрима)
                     while True:
                         if net_req.get_nowait() == "session_start":
-                            streampeek.session_start()   # новая сессия: рекорд/фишка заново, зерно свежее
+                            if cfg.get("stream_viewers_pilot") or cfg.get("stream_chat_reply_pilot"):
+                                streampeek.session_start()   # новая сессия: рекорд/фишка заново, зерно свежее
                             t0_ = time.monotonic()
                             nxt.update({"viewers": t0_ + 60.0, "chat": t0_ + 90.0, "subs": t0_ + 120.0,
                                         "sc": t0_ + 150.0, "pitch": t0_ + 200.0})
                 except _queue_mod.Empty:
                     pass
                 now = time.monotonic()
+                # 02.12 (stream_chat_reply_pilot): чат Twitch — поднимаем/гасим по режиму стрима
+                # и каналу из конфига; обрывы/бэкофф — внутри ридера
+                tw_want = (STREAM_ON[0] and bool(cfg.get("stream_chat_reply_pilot"))
+                           and (cfg.get("twitch_channel") or "").strip())
+                if tw_want and tw_want != tw_bad and (tw_reader is None or tw_channel != tw_want):
+                    if tw_reader is not None:
+                        tw_reader.stop()
+                    tw_reader = streamchat.TwitchIRCReader(tw_want, chat_q, log=log)
+                    tw_channel = tw_want
+                    if not tw_reader.start():        # битый канал (пробелы/переносы) — не стартуем
+                        tw_reader, tw_channel = None, ""
+                        tw_bad = tw_want             # повторных попыток и лога — до смены конфига
+                        log("чат twitch: канал не задан или битый — чтение не запущено")
+                    else:
+                        tw_bad = ""                  # валидный старт — маркер битого канала снят
+                elif not tw_want and tw_reader is not None:
+                    tw_reader.stop()
+                    tw_reader, tw_channel = None, ""
                 # 19.11: зрители/чат/подписчики/super chat — по своим интервалам, только в режиме стримера
                 if STREAM_ON[0] and cfg.get("stream_viewers_pilot"):
                     if now >= nxt["viewers"]:
@@ -5726,11 +5832,6 @@ def main(argv):
                         kind = streampeek.tick(log=log)
                         if kind:
                             net_q.put((f"viewers__{kind}", 5, 15))
-                    if now >= nxt["chat"]:       # liveChatMessages = 5 ед. квоты (~300 ед./час)
-                        nxt["chat"] = now + streampeek.CHAT_POLL_EVERY_S
-                        kind = streampeek.chat_tick(now=now, log=log)
-                        if kind:
-                            net_q.put((f"chat__{kind}", 5, 15))
                     if now >= nxt["subs"]:
                         nxt["subs"] = now + streampeek.SUBS_POLL_EVERY_S
                         kind = streampeek.subs_tick(now=now, log=log)
@@ -5741,6 +5842,20 @@ def main(argv):
                         kind = streampeek.superchat_tick(now=now, log=log)
                         if kind:
                             net_q.put(("superchat", 5, 15))
+                # 02.12: чат YouTube опрашиваем при ЛЮБОМ из пилотов (зрители — события бухгалтерии;
+                # чат-эфир — сообщения зрителей в chat_q); liveChatMessages = 5 ед. квоты за вызов
+                if STREAM_ON[0] and now >= nxt["chat"] and (
+                        cfg.get("stream_viewers_pilot") or cfg.get("stream_chat_reply_pilot")):
+                    reply = bool(cfg.get("stream_chat_reply_pilot"))
+                    # под ответы зрителям — чаще (20 с), но не чаще, чем просит сам API
+                    nxt["chat"] = now + (max(streampeek.CHAT_REPLY_POLL_EVERY_S,
+                                             streampeek.last_chat_poll_min_s())
+                                         if reply else streampeek.CHAT_POLL_EVERY_S)
+                    kind = streampeek.chat_tick(
+                        now=now, log=log,
+                        on_messages=(lambda ms: [chat_q.put(m) for m in ms]) if reply else None)
+                    if kind and cfg.get("stream_viewers_pilot"):
+                        net_q.put((f"chat__{kind}", 5, 15))
                 # 19.11 (stream_donate_pitch_pilot): решения в модуле, здесь только постановка голосового
                 if STREAM_ON[0] and cfg.get("stream_donate_pitch_pilot") and now >= nxt["pitch"]:
                     nxt["pitch"] = now + 60.0
@@ -5963,7 +6078,8 @@ def main(argv):
                                 log(f"«не спишь?»: ночь, без отдыха {(gmin - CARE_REST[0]) // 60} ч — спросит {a_}")
                         if time.monotonic() >= job_t:          # your job: where the navigator takes you
                             job_t = time.monotonic() + 10
-                            if world.set_job(fines.dest() or None):
+                            raw_job_dest = (fines.dest() or "").strip().lower()
+                            if world.set_job(raw_job_dest or None):
                                 if world.dest:
                                     world._update_path(0)
                                     km = (world.path_ahead()[-1][0] / 1000) if world.ppath else 0
@@ -6015,7 +6131,7 @@ def main(argv):
                                 deliv_pending, last_deliv = [], time.monotonic()
                         ev = world.update(p_[0], p_[1], w_acc, p_[2])
                         if ev:
-                            log(f"трасса: {ev[0]} едет {ev[1]}, встреча у {ev[2]}")
+                            log(f"трасса: {ev[0]} едет {ev[1]}" + (f", встреча у {ev[2]}" if ev[2] else " (вне базовой карты)"))
                         if world.teleport_event:
                             world.teleport_event = False
                             log(f"телепорт: скачок на другой конец карты; зона очищена, "
@@ -6365,9 +6481,15 @@ def main(argv):
                     if cfg.get("stream_news_pilot"):
                         # новости — после приветствия (не раньше 2-3 мин после включения)
                         stream_news_at = time.monotonic() + random.uniform(120, 180)
-                    if cfg.get("stream_viewers_pilot"):
+                    if cfg.get("stream_viewers_pilot") or cfg.get("stream_chat_reply_pilot"):
                         # 29.11 (аудит B.6): session_start и таймеры первых тиков — в сетевом потоке
                         net_req.put("session_start")
+                else:
+                    # 03.12 (разбор стрима #22): режим выключен — стрим-бухгалтерия из очереди
+                    # вычищается (не доигрывать чужие приветствия/новости после стрима); обычные
+                    # голосовые и «donation» не трогаем; таймер stream_news сброшен
+                    buh_q[:] = [q for q in buh_q if not _is_stream_buh(q[1])]
+                    stream_news_at = None
             # 19.11 (stream_news_pilot): в режиме стрима каждые 15-25 мин одна новость; каждая реплика —
             # раз за сессию (STREAM_NEWS_USED), пул иссяк — больше не звоним
             if (stream_news_at is not None and STREAM_ON[0] and cfg.get("stream_news_pilot")
@@ -6388,8 +6510,28 @@ def main(argv):
                     kind, d_lo, d_hi = net_q.get_nowait()
                 except _queue_mod.Empty:
                     break
+                if not STREAM_ON[0] and _is_stream_buh(kind):
+                    continue                   # 03.12: режим выключен — влетевшее стрим-событие мимо buh_q
                 if reaction_pool("buh", kind):       # вложенные пулы плоские: viewers__zero и т.п.
                     buh_add(now + random.uniform(d_lo, d_hi), kind)
+            # 02.12 (stream_chat_reply_pilot): сообщения чата из сетевого потока — в маршрутизатор
+            # (неблокирующе; сами ответы — ниже, в driving при свободном эфире)
+            if STREAM_ON[0] and cfg.get("stream_chat_reply_pilot"):
+                while True:
+                    try:
+                        msg = chat_q.get_nowait()
+                    except _queue_mod.Empty:
+                        break
+                    chat_router.ingest(msg, now, log=log)
+            else:
+                # режим выключен: очередь выгребаем впустую, pending чистим — старые сообщения
+                # не всплывут после повторного включения режима стрима (ревью 02.12)
+                while True:
+                    try:
+                        chat_q.get_nowait()
+                    except _queue_mod.Empty:
+                        break
+                chat_router.pending.clear()
             # the accountant's voice message (phone, not CB): plays while the game runs, after the delay
             if buh_q and st in ("driving", "engine_off") and not op.pending and time.monotonic() >= buh_q[0][0]:
                 _, kind = buh_q.pop(0)
@@ -6513,9 +6655,10 @@ def main(argv):
                     pick = random.choice(fresh_first(pool))
                     heard(pick[1])
                     if PLAYER.file(pick[1]) == "ok":
-                        _next_mystic[0] = time.monotonic() + random.uniform(300, 600)
+                        _next_mystic[0] = time.monotonic() + random.uniform(180, 360)
+                        foreign_valve["last_our_s"] = time.monotonic()   # 03.12: мистик — наш голос, вентиль проезжих давим
                         gm = world.game_min % 1440       # 24.11: диагностика игровых часов (заметка Дмитрия 15:43)
-                        log(f"эфир: ночной голос в эфире (night_mystic/ru), игровые часы "
+                        log(f"эфир: ночной голос в эфире (night_mystic/ru/{Path(pick[1]).name}), игровые часы "
                             f"{int(gm) // 60:02d}:{int(gm) % 60:02d}")
                         next_at = max(next_at, driving_s + random.uniform(15, 30))
                         continue
@@ -6567,7 +6710,7 @@ def main(argv):
             if world and FOREIGN and not hush:
                 p_fv, ok_gap = foreign_valve_tick(foreign_valve, cfg, time.monotonic(), world.game_min, _fv_random())
                 if ok_gap and not op.pending and not op.waiting and _fv_random().random() < p_fv:
-                    country = world.cities[world.roads.nearest(world.px, world.pz)][1] if world.px is not None else ""
+                    country = world.country_at()
                     lang = foreign_lang_choice(COUNTRY_LANG.get(country), _fv_random())
                     pool = reaction_pool("foreign", lang)
                     if pool:
@@ -6607,9 +6750,101 @@ def main(argv):
                     if _now_ads - last_ads_tick >= 1.0:
                         last_ads_tick = _now_ads
                         air_busy = bool(op.pending or op.waiting or PLAYER.playing or ptt.down)
-                        ads.tick(_now_ads, world.px, world.pz, world.pspeed, True, air_busy)
+                        ads.tick(_now_ads, world.px, world.pz, world.pspeed, True, air_busy,
+                                 city_id=raw_job_dest or None)
                 except Exception as e:
                     log(f"ads: {e!r}")
+
+            # 02.12 (stream_chat_reply_pilot): «Чат отвечает трассе» — обращение зрителя при
+            # свободном эфире. Ответ — как гостю (op.guest_pending -> GUEST_QUIET в answer_op):
+            # дружба и настроение игрока не меняются. Сырой текст зрителя в оверлей не идёт
+            # НИКОГДА: на время _decide оверлей отключаем (приём «PLAYER.game = None» ниже).
+            if (STREAM_ON[0] and cfg.get("stream_chat_reply_pilot") and st == "driving"
+                    and not hush and not ptt.down and not op.pending and not op.waiting
+                    and not PLAYER.playing and not convoy.GUEST_PTT_DOWN[0]):
+                cev = chat_router.pop_ready(
+                    now,
+                    in_range_fn=lambda who: bool(world and who in world.inside
+                                                 and not deck.offline(who)),
+                    is_night_fn=lambda: bool(world and world.game_min is not None
+                                             and (world.game_min % 1440) < 4.0 * 60.0),
+                    log=log)
+                if cev is not None:
+                    author = streamchat.safe_author(cev.get("author", ""))
+                    if cev["kind"] == "ad":
+                        try:
+                            import ads
+                            if not ads._state["_inited"]:
+                                ads.init(world.cities)
+                            if world and world.px is not None \
+                                    and ads.trigger_now(now, world.px, world.pz, False,
+                                                        city_id=raw_job_dest or None):
+                                chat_router.commit(cev, now)
+                                log(f"чат-эфир: {cev['platform']}:{author} → !реклама (ad)")
+                                next_at = max(next_at, driving_s + 15)
+                                continue
+                            log("чат-эфир: !реклама пропущена (вне трассы или занято)")
+                        except Exception as e:
+                            log(f"чат-эфир: реклама по запросу не удалась ({e!r})")
+                    elif cev["kind"] == "mystic":
+                        pool = reaction_pool("night_mystic", "ru")
+                        if pool:
+                            pick = random.choice(fresh_first(pool))
+                            if PLAYER.file(pick[1]) == "ok":     # эфир реально взял реплику — только
+                                heard(pick[1])                   # тогда commit (ревью 02.12)
+                                if OVERLAY:
+                                    OVERLAY.chat(cev["platform"], author, "!байка")
+                                log(f"чат-эфир: {cev['platform']}:{author} → !байка (night_mystic/ru)")
+                                chat_router.commit(cev, now)
+                                next_at = max(next_at, driving_s + 15)
+                                continue
+                            log("чат-эфир: !байка не сыграла (эфир занят/ошибка)")
+                        else:
+                            log("чат-эфир: !байка — пул night_mystic/ru пуст, пропуск")
+                    elif cev["kind"] in ("actor", "buh", "rollcall", "joke"):
+                        # 02.12 (пул reactions.viewer): подкол стримера/четвёртая стена из чата —
+                        # сразу озвученная реплика, МИМУЯ op._decide (ложные стемы
+                        # «поворот/тормоза/супермаркет» не должны перебивать подкол/четвёртую стену)
+                        if cev.get("viewer_kind") in ("roast_driver", "fourth_wall") \
+                                and any(x[0] == cev["who"]
+                                        for x in reaction_pool("viewer", cev["viewer_kind"])):
+                            op.pending = (now + random.uniform(1.6, 2.0), "viewer",
+                                          cev["viewer_kind"], cev["who"], cev["who"])
+                        else:
+                            ov_saved, OVERLAY = OVERLAY, None    # сырой текст зрителя — не в оверлей
+                            GUEST_QUIET[0] += 1                  # гость/чат: notes.log, HUSH/CARE-окна,
+                            try:                                 # поручения и дружба игрока не трогаются
+                                op._decide(cev["text"], False, None, now, heard=True)
+                            finally:
+                                GUEST_QUIET[0] -= 1
+                                OVERLAY = ov_saved
+                            # страховка: чат не включает/выключает режим стрима и не запускает «помолчим»
+                            if op.pending and op.pending[1] == "intent" \
+                                    and op.pending[2] in ("stream", "stream_on", "stream_off", "hush"):
+                                op.pending = None
+                            # 02.12 (пул reactions.viewer): вместо заглушки dunno/not_heard/ack/greet
+                            # (или тишины) — озвученный ответ зрителю, если пул знает этого актёра
+                            if (op.pending is None or (op.pending[1], op.pending[2]) in
+                                    (("player", "dunno"), ("player", "not_heard"),
+                                     ("player", "ack"), ("player", "greet"))) \
+                                    and any(x[0] == cev["who"]
+                                            for x in reaction_pool("viewer", "reply")):
+                                t_pend = op.pending[0] if op.pending else (now + random.uniform(1.6, 2.0))
+                                op.pending = (t_pend, "viewer", "reply", cev["who"], cev["who"])
+                        if op.pending:
+                            op.guest_pending = True          # ответ зрителю: дружба/настроение не пишутся
+                            if cev["kind"] == "actor":
+                                target_label = (ACTORS.get(cev["who"]) or {}).get(
+                                    "name", cev["who"]).split(" (")[0]
+                            elif cev["kind"] == "buh":
+                                target_label = "Бухгалтерии"
+                            else:
+                                target_label = cev["target"]
+                            if OVERLAY:
+                                OVERLAY.chat(cev["platform"], author, target_label)
+                            chat_router.commit(cev, now)
+                            log(f"чат-эфир: {cev['platform']}:{author} → {target_label} ({cev['kind']})")
+                            continue
 
             # 22.11 (foreign80): наш отвечает проезжему — знает язык, в зоне, кулдаун
             if FOREIGN_ANS[1] and time.monotonic() >= FOREIGN_ANS[1][0] and world and not hush:
