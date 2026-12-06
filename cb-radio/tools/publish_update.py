@@ -122,7 +122,7 @@ def publish(variant, with_installer=False, installer_url=None):
          "base": updater.base_signature(app), "managed": list(updater.MANAGED), "files": files}
     url = base_url()
     if with_installer:
-        name = f"Kanal15-Setup{ {'kirill': '-Kirill', 'alive': '-Alexey'}.get(variant, '') }-v{ver['version']}.exe"
+        name = f"Kanal15-Setup{ {'kirill': '-Kirill', 'alive': '-Alexey', 'shturman': '-Shturman'}.get(variant, '') }-v{ver['version']}.exe"
         inst = CB.parent / "release" / name
         data = inst.read_bytes()
         print("установщик:", inst.name, f"{len(data) / 1e6:.0f} МБ")

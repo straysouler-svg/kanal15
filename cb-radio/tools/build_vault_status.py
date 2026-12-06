@@ -21,6 +21,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 STATUS_PATH = REPO / "STATUS.md"
+STATUS_REF_PATH = REPO / "STATUS_REF.md"
 CHANNELS_PATH = REPO / "cb-radio" / "tools" / "update_channels.json"
 OUT_PATH = REPO / "vault" / "Пульс" / "Статус (из STATUS).md"
 
@@ -134,6 +135,10 @@ def main():
     lines = STATUS_PATH.read_text(encoding="utf-8").splitlines()
     status_date, slice_txt = _parse_header(lines)
     sections = _parse_sections(lines)
+    if STATUS_REF_PATH.exists():
+        ref_sections = _parse_sections(STATUS_REF_PATH.read_text(encoding="utf-8").splitlines())
+        for key, val in ref_sections.items():
+            sections.setdefault(key, val)
 
     parts = [
         "---",

@@ -32,11 +32,13 @@ ADS_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False
            else Path(__file__).resolve().parent) / "ads"
 
 # --- константы спеки sim_ads.py (время — НАСТОЯЩИЕ секунды; в симе были минуты) ---
+# 04.12 (разбор стрима #23): реклама звучала слишком редко — каденс 25-45 -> 12-22 мин,
+# лимит 2 -> 4/час, мин. пауза 20 -> 10 мин
 RADIUS_M = 25000.0
 CITY_MUTE_M = 2000.0
-CADENCE_S = (25.0 * 60, 45.0 * 60)
-MAX_PER_HOUR = 2
-MIN_GAP_S = 20.0 * 60
+CADENCE_S = (12.0 * 60, 22.0 * 60)
+MAX_PER_HOUR = 4
+MIN_GAP_S = 10.0 * 60
 PRICE_MIN = 0.3
 FRESH_NEVER, FRESH_OLD, FRESH_NEW = 1.0, 0.6, 0.15
 FRESH_OLD_AGE_S = 2.0 * 3600

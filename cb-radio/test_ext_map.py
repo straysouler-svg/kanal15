@@ -291,9 +291,9 @@ def test_ads_ext():
             ads.tick(T0, far[0], far[1], 20.0, True, False, city_id="vladivostok")
             assert played == [], played
 
-            played = ads_boot()                          # MAX_PER_HOUR: 2 звучания за час — тишина
-            with ads._lock:
-                ads._state["play_log"] = [T0 - 100.0, T0 - 50.0]
+            played = ads_boot()                          # MAX_PER_HOUR: 4 звучания за час — тишина
+            with ads._lock:                              # 04.12: лимит 2 -> 4 (разбор стрима #23)
+                ads._state["play_log"] = [T0 - 400.0, T0 - 300.0, T0 - 200.0, T0 - 100.0]
             ads.tick(T0, far[0], far[1], 20.0, True, False, city_id="khabarovsk")
             assert played == [], played
             assert "suppressed:201" in ads.events(), ads.events()

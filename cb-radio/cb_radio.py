@@ -213,8 +213,8 @@ DEFAULT_CFG = {
                                        # по позывным и «!»-команды -> голосовой конвейер (streamchat.py);
                                        # ответы как гостю (GUEST_QUIET): дружба/настроение игрока не меняются
     "twitch_channel": "",              # 02.12: канал Twitch для анонимного IRC-чтения (пусто = не читать)
-    "stream_chat_cool_s": 35,          # 02.12: глобальный кулдаун ответов чату, настоящие секунды
-    "stream_chat_user_cool_s": 120,    # 02.12: кулдаун на одного зрителя, настоящие секунды
+    "stream_chat_cool_s": 20,          # 02.12: глобальный кулдаун ответов чату, настоящие секунды
+    "stream_chat_user_cool_s": 45,    # 02.12: кулдаун на одного зрителя, настоящие секунды
     "stream_chat_ad_cool_s": 300,      # 02.12: кулдаун «!реклама», настоящие секунды
     "stream_chat_allow_roast": True,   # 02.12: False — грубость/подколки зрителей (rude/mock/swear) игнорируются
     "stream_banter_min_s": 90,     # 20.11 (стрим #11, второй запрос «совсем молчали»): интервал обращений 90-150 с
@@ -745,13 +745,46 @@ def _key_vk(key):
 
 _WINMM_LOCK = threading.RLock()    # все вызовы winmm из любого потока — только через него (crash.log 08.11.2026);
                                    # RLock: _scan_winmm лочит и вызывает _winmm_buttons
+_WINMM_DLL = None                  # 06.12: единый хэндл winmm с явными сигнатурами (heap corruption 0xc0000374)
 
 
-def _winmm_buttons(mm, ids=range(16)):
+def _winmm_dll():
+    """Единая точка загрузки winmm: один хэндл на процесс и ЯВНЫЕ сигнатуры ctypes для всех вызовов
+    (PTT._start_backend, ptt_test, ptt_rebind_dialog). 06.12 (crash.log: 3x 0xc0000374 в joyGetDevCapsW):
+    без argtypes ctypes считает аргументы c_int, а на x64 uJoyID — UINT_PTR (c_size_t), указатели на
+    структуры шли без проверки типов. Сигнатуры — по mmsystem.h; sizeof(_JOYCAPSW) == 728 проверен на
+    x64 (wMid/wPid WORD, szPname[32] @4, 19 UINT @68, szRegKey[32] @144, szOEMVxD[260] @208 —
+    естественное выравнивание совпадает с Win32 JOYCAPSW, _pack_ не нужен)."""
+    global _WINMM_DLL
+    if _WINMM_DLL is None:
+        mm = ctypes.WinDLL("winmm")
+        mm.joyGetDevCapsW.argtypes = [ctypes.c_size_t, ctypes.c_void_p, ctypes.c_uint]  # uJoyID — UINT_PTR на x64
+        mm.joyGetDevCapsW.restype = ctypes.c_uint
+        mm.joyGetPosEx.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        mm.joyGetPosEx.restype = ctypes.c_uint
+        mm.joyConfigChanged.argtypes = [ctypes.c_uint]
+        mm.joyConfigChanged.restype = ctypes.c_uint
+        mm.joyGetNumDevs.argtypes = []
+        mm.joyGetNumDevs.restype = ctypes.c_uint
+        _WINMM_DLL = mm
+    return _WINMM_DLL
+
+
+def _winmm_buttons(mm, ids=None):
     """{id: (device name, pressed-buttons bitmask)} of winmm joysticks - shared by PTT and the rebind dialog.
     ctypes отпускает GIL на время нативного вызова, а winmm не потокобезопасен: PTT.poll (main) и опрос
     диалога переназначения (поток pystray, каждые 40 мс) попадали в DLL одновременно и роняли процесс
-    heap corruption 0xc0000374 внутри winmm при USB-шторме. Лочим всё перечисление целиком."""
+    heap corruption 0xc0000374 внутри winmm при USB-шторме. Лочим всё перечисление целиком.
+    06.12 (crash.log: все 3 падения — именно joyGetDevCapsW по ПУСТЫМ слотам, руль отвалился): сначала
+    joyGetPosEx — слот без устройства (rc != 0) пропускаем, joyGetDevCapsW по нему вообще не вызываем;
+    перебор ограничен joyGetNumDevs, если ids не заданы явно (старые вызовы (mm, ids) работают как раньше)."""
+    if ids is None:
+        try:
+            with _WINMM_LOCK:
+                n = mm.joyGetNumDevs()
+        except Exception:
+            n = 0
+        ids = range(min(16, max(0, n))) if n > 0 else range(16)
     out = {}
     for i in ids:
         caps = _JOYCAPSW()
@@ -759,9 +792,9 @@ def _winmm_buttons(mm, ids=range(16)):
         ji.dwSize, ji.dwFlags = ctypes.sizeof(ji), 0x80        # JOY_RETURNBUTTONS
         try:
             with _WINMM_LOCK:
-                if mm.joyGetDevCapsW(i, ctypes.byref(caps), ctypes.sizeof(caps)) != 0:
-                    continue
                 if mm.joyGetPosEx(i, ctypes.byref(ji)) != 0:
+                    continue                              # слот пуст — joyGetDevCapsW не дёргаем (краш 0xc0000374)
+                if mm.joyGetDevCapsW(i, ctypes.byref(caps), ctypes.sizeof(caps)) != 0:
                     continue
         except Exception:
             continue                                  # winmm отказал — устройство пропускаем, эфир не падает
@@ -785,7 +818,9 @@ class PTT:
         self._ptt_lock = threading.Lock()    # 29.11 (аудит A.7): down/presses/was_playing — между poll и слушателями
         self._ev_q = queue.Queue()           # события клавиатуры/мыши из потоков pynput — исполняет только poll()
         self.was_playing, self.cut = False, None
-        self.ears = None         # set in main(): microphone + speech recognition
+        self._ears = None        # set in main() через property ears: microphone + speech recognition
+        self._gate_down = False  # 04.12 (mic_gate): состояние USB-тангенты по сигналу микрофона
+        self._gate_quiet = 0     # 04.12 (mic_gate): счётчик тихих блоков подряд (дебаунс отпускания)
         self.on_rebind = None    # set in main(): called after rebind() (the mic may need to wake up)
         self.device = cfg.get("device")
         # your own key-up / key-release sounds ("ptt_sounds" in config.json)
@@ -799,16 +834,49 @@ class PTT:
         self.want_rebind = None
         self._start_backend(cfg.get("ptt") or {})
 
+    @property
+    def ears(self):
+        return self._ears
+
+    @ears.setter
+    def ears(self, val):
+        # 04.12 (mic_gate): смена ушей — старые отцепляем от гейта, новые синхронизируем с бэкендом
+        if self._ears is not None and self._ears is not val:
+            self._ears.on_block = None
+            self._ears.mic_gate = False
+        self._ears = val
+        self._sync_ears_gate()
+
+    def _sync_ears_gate(self):
+        """04.12 (USB-тангента mic_gate): при backend mic_gate кнопки нет — нажатие видно по сигналу
+        микрофона, поэтому уши сами шлют блоки в feed_mic_block; при другом бэкенде отцепляем."""
+        if self._ears is not None:
+            if self.backend == "mic_gate":
+                self._ears.mic_gate = True
+                self._ears.on_block = self.feed_mic_block
+            else:
+                self._ears.mic_gate = False
+                self._ears.on_block = None
+
     def _start_backend(self, c):
         """keyboard / mouse / winmm / pygame, in this order; re-runnable at any moment (tray «переназначить кнопку»)."""
+        self._gate_down, self._gate_quiet = False, 0     # 04.12 (mic_gate): смена бэкенда — гейт с чистого листа
         self.dev, self.btn = str(c.get("device", "")).lower(), c.get("button")
         self.btn_vk = _vk_of_name(self.btn) if self.dev == "keyboard" else None   # 29.11 (аудит B.10): сравнение по vk
         self.ok = False
         self.backend = None
         self.jid, self.js = None, {}
-        self._next_scan, self._names, self._last_cfg = 0.0, None, -1e9
+        self._next_scan, self._names = 0.0, None
         self.listener, self.mm, self.pg = None, None, None
         self.kb_down = False
+        if c.get("backend") == "mic_gate" or self.dev == "mic_gate":
+            # 04.12: USB-тангента (FamousAudio Usb Audio Device, VID_1B3F&PID_2008) — кнопка в цепи
+            # микрофона, ни HID, ни клавиатурных событий нет (замеры: hid_events=0, kb_events=0);
+            # нажатие определяем по сигналу микрофона в feed_mic_block (блоки шлют уши Ears)
+            self.backend, self.ok = "mic_gate", True
+            self._sync_ears_gate()
+            log("тангента: USB-тангента (mic_gate — по сигналу микрофона)")
+            return
         if self.btn is None:
             return
         if self.dev in ("keyboard", "mouse") and isinstance(self.btn, str):
@@ -845,7 +913,7 @@ class PTT:
             return
         if self.btn < 32 and c.get("backend", "winmm") == "winmm":
             try:
-                self.mm = ctypes.WinDLL("winmm")
+                self.mm = _winmm_dll()
                 self.ji = _JOYINFOEX()
                 self.ji.dwSize, self.ji.dwFlags = ctypes.sizeof(self.ji), 0x80        # JOY_RETURNBUTTONS
                 self.backend, self.ok = "winmm", True
@@ -879,6 +947,7 @@ class PTT:
                 pass
         self.down = False
         self._start_backend(c)
+        self._sync_ears_gate()      # 04.12 (mic_gate): уши перецепляются под новый бэкенд без перезапуска
         log(f"тангента: новая кнопка применена ({c.get('device')}, {c.get('button')})")
         if self.on_rebind:
             try:
@@ -888,6 +957,8 @@ class PTT:
 
     def describe(self):
         """The current button, human-readable — tray menu line and the rebind dialog («Кнопка рации: …»)."""
+        if self.backend == "mic_gate":
+            return "USB-тангента (по микрофону)"     # 04.12: кнопки как таковой нет — btn тут 0/None
         if not self.ok or self.btn is None:
             return "не найдена"
         if self.dev == "keyboard":
@@ -896,18 +967,13 @@ class PTT:
             return f"мышь: {self.btn}"
         return f"{self.dev}, кнопка {self.btn}"
 
-    CFG_CHANGED_S = 15.0     # joyConfigChanged not more often than this
-
     def _scan_winmm(self):
-        # winmm caches the device list: joyConfigChanged re-reads it after a replug. 2026-11-05: the radio died
-        # with heap corruption 0xc0000374 INSIDE this call (crash.log 10:46, also 2026-11-04 16:45) right after all
-        # USB devices dropped for a second — it was called every 2 s while re-enumerating. Now: rarely, not at once.
-        now = time.monotonic()
+        # 06.12 (crash.log: 3x heap corruption 0xc0000374 внутри winmm): joyConfigChanged из цикла УБРАН
+        # совсем — это известный триггер 0xc0000374 при USB-шторме (04.11 16:45, 05.11 10:46, 04.12 16:26).
+        # На Win10/11 winmm сам отслеживает приход/уход HID-устройств: переподключение руля ловится
+        # опросом joyGetPosEx/joyGetDevCapsW без переинициализации (poll(): err != 0 -> пауза 3 с -> скан).
         try:
             with _WINMM_LOCK:
-                if now - self._last_cfg >= self.CFG_CHANGED_S:
-                    self._last_cfg = now
-                    self.mm.joyConfigChanged(0)
                 devs = _winmm_buttons(self.mm)
         except Exception:
             devs = {}
@@ -949,6 +1015,35 @@ class PTT:
             if vk is not None:
                 return vk == self.btn_vk
         return _input_name(key) == self.btn
+
+    def feed_mic_block(self, block, sr):
+        """04.12 (USB-тангента mic_gate): блок микрофона из Ears._cb — кнопка в цепи микрофона, поэтому
+        нажатие/отпускание определяем по сигналу. Пороги по замерам 04.12 (VID_1B3F&PID_2008):
+        покой rms ~1e-5 / peak 3e-5..6e-5; удержание в тишине rms 0.0015..0.0019; речь rms 0.0098..0.0703;
+        щелчки нажатия/отпускания peak 0.54..0.91. Отпускание = 3 тихих блока подряд (~150 мс дебаунса):
+        в тишине удержания (rms ~0.0015) гейт НЕ отпускается, отпускает только провал в покой (~1e-5).
+        Из аудио-потока сюда приходят только пороги и очередь — sd.play/PLAYER трогает poll(), как и
+        заявки pynput (аудит A.7)."""
+        if self.backend != "mic_gate" or block is None or len(block) == 0:
+            return
+        rms = float(np.sqrt(np.mean(block * block)))
+        peak = float(np.max(np.abs(block)))
+        active = (rms >= 0.0004) or (peak >= 0.003)
+        quiet = (rms < 0.0002) and (peak < 0.001)
+        if not self._gate_down:
+            if active:
+                self._gate_down = True
+                self._gate_quiet = 0
+                self._ev_q.put("down")
+        else:
+            if quiet:
+                self._gate_quiet += 1
+                if self._gate_quiet >= 3:
+                    self._gate_down = False
+                    self._gate_quiet = 0
+                    self._ev_q.put("up")
+            else:
+                self._gate_quiet = 0
 
     def _sound(self, edge):
         if edge in self.snd:
@@ -1022,6 +1117,7 @@ class PTT:
         if self.down and time.monotonic() - self.t_down > self.MAX_HOLD_S:
             log(f"тангента: удержание дольше {self.MAX_HOLD_S:.0f} с — авто-сброс (защита от залипания)")
             self.kb_down = False
+            self._gate_down, self._gate_quiet = False, 0     # 04.12 (mic_gate): и гейт сбрасываем
             self._release()
         # 29.11 (аудит B.10): клавиатурная тангента — on_release мог быть съеден (UIPI/права администратора/
         # оверлей Steam): сверяемся с физическим состоянием клавиши и сбрасываем залипший kb_down
@@ -1037,8 +1133,8 @@ class PTT:
         if not self.ok:
             return
         try:
-            if self.backend in ("keyboard", "mouse"):
-                return                        # слушатель pynput только ставит заявки в очередь (разобраны выше)
+            if self.backend in ("keyboard", "mouse", "mic_gate"):
+                return                        # pynput/mic_gate только ставят заявки в очередь (разобраны выше)
             if self.backend == "winmm":
                 if self.jid is None:
                     if time.monotonic() >= self._next_scan:
@@ -1248,8 +1344,8 @@ def foreign_valve_tick(fv, cfg, now, game_min, rng):
     рефрактерность (после проезжего шанс следующего падает до 0.25 и линейно
     восстанавливается за 15 реальных минут; 1.9 компенсирует средний рефрактерный вес
     ~0.5, чтобы стационарная плотность держалась у константы) x рост при молчании
-    (до +60% за час реальной тишины). Анти-какофония — ok_to_play (60 реальных секунд
-    после наших голосов)."""
+    (до +60% за час реальной тишины). Анти-какофония — ok_to_play (`FV_OUR_GAP_S`
+    (45 с; в режиме стрима 20 с) после наших голосов)."""
     if fv["prev_s"] is None:
         fv["prev_s"] = now
     dnow = max(0.0, now - fv["prev_s"])
@@ -1265,7 +1361,13 @@ def foreign_valve_tick(fv, cfg, now, game_min, rng):
     idle = min(FV_IDLE_MAX, since_last / FV_IDLE_TAU_S)
     lam = rate / 3600.0 * dnow * (1.0 + 0.6 * idle) * refractory * 1.9
     p = 1.0 - pow(2.718281828, -lam)
-    ok_gap = (now - fv["last_our_s"]) >= FV_OUR_GAP_S
+    # 04.12 (разбор стрима #23): в режиме стрима анти-какофония короче — 20 с вместо 45,
+    # проезжие не выпадают из живого темпа эфира; вне стрима — прежние FV_OUR_GAP_S.
+    # STREAM_ON объявлен ниже по модулю (4246) — доступ через globals(): стенды, гоняющие
+    # чистую функцию до полной загрузки модуля, не упадут с NameError.
+    _so = globals().get("STREAM_ON")
+    our_gap_s = 20.0 if (_so and _so[0]) else FV_OUR_GAP_S
+    ok_gap = (now - fv["last_our_s"]) >= our_gap_s
     return min(0.95, p), bool(ok_gap or fv["force"])
 
 
@@ -2204,6 +2306,49 @@ def _whisper_load(name):
     return WhisperModel(_native_model_path(name), device="cpu", compute_type="int8", cpu_threads=4, **kw)
 
 
+def _clean_mic_gate_audio(audio, sr):
+    """04.12 (USB-тангента mic_gate): чистка записи, снятой по сигналу микрофона, перед ASR.
+    Конденсатор тангенты (кнопка в цепи микрофона) даёт DC-смещение, щелчки включения/выключения
+    и ~150 мс тишины в хвосте от дебаунса отпускания. ФВЧ 80 Гц (2-й порядок) убирает DC и
+    низкочастотный толчок конденсатора; затем срезаем хвостовую тишину блоками по 25 мс, хвостовой
+    щелчок выключения (120 мс) и начальный хвост щелчка включения (100 мс) — но никогда не в ноль:
+    речь короче ~0.3 с после срезов не трогаем. Любой сбой (нет scipy, sr<=0, короткий буфер) —
+    безопасный fallback: возвращаем буфер как есть (float32), не падаем."""
+    y = np.asarray(audio, dtype=np.float32)
+    if len(y) == 0:
+        return y.astype(np.float32)
+    try:
+        from scipy.signal import butter, sosfilt
+        if sr > 0 and len(y) > 3:            # короткий буфер фильтр не потянет — пропускаем
+            sos = butter(2, 80, btype="highpass", fs=sr, output="sos")
+            y = sosfilt(sos, y).astype(np.float32)
+    except Exception:
+        pass                                 # scipy недоступен/ошибка фильтра — чистим без ФВЧ
+    if sr > 0:
+        min_keep = int(0.30 * sr)
+        # хвостовая тишина блоками по 25 мс (дебаунс отпускания ~150 мс); хотя бы один блок оставляем
+        block_n = max(1, int(0.025 * sr))
+        end = len(y)
+        while end > block_n:
+            blk = y[end - block_n:end]
+            rms = float(np.sqrt(np.mean(blk * blk)))
+            peak = float(np.max(np.abs(blk)))
+            if rms < 0.0003 and peak < 0.0015:
+                end -= block_n
+            else:
+                break
+        y = y[:end]
+        # хвостовой щелчок выключения — 120 мс с конца, если после среза останется >= 0.3 с
+        tail_n = int(0.12 * sr)
+        if len(y) - tail_n >= min_keep:
+            y = y[:len(y) - tail_n]
+        # начальный хвост щелчка включения — 100 мс с начала, если после среза останется >= 0.3 с
+        head_n = int(0.10 * sr)
+        if len(y) - head_n >= min_keep:
+            y = y[head_n:]
+    return y.astype(np.float32)
+
+
 # ---------------------------------------------------------------- the player's voice (local, no network)
 class Ears:
     """Microphone + local speech recognition (faster-whisper on CPU).
@@ -2241,6 +2386,8 @@ class Ears:
         self.stream, self.dev_name, self.sr = None, "", 48000
         self.last_info = "ещё не нажимали"      # shown in the tray menu: what the radio heard last time
         self.on_silent = None                    # callback: pressed, but the microphone gave silence
+        self.on_block = None                     # 04.12 (mic_gate): PTT.feed_mic_block — блоки микрофона наружу
+        self.mic_gate = False                    # 04.12 (mic_gate): запись без pre-ролла, чистка в _worker
         # 24.11 (gigaam_pilot): GigaAM v3 первым движком; модель ищется лениво (первое нажатие), путь — из конфига
         self.gigaam_pilot = bool(cfg.get("gigaam_pilot"))
         self.gigaam_dir = cfg.get("gigaam_model_dir") or ""
@@ -2308,17 +2455,26 @@ class Ears:
     def _cb(self, indata, frames, t, status):
         block = indata[:, 0].copy()
         with self._lock:
+            sr_copy = self.sr
             if self.recording:
                 # 29.11 (аудит A.7): лимит длины записи — зависшая тангента не раздувает buf
                 if time.monotonic() - self._rec_t0 < self.MAX_REC_S:
                     self.buf.append(block)
             else:
                 self.pre.append(block)
+        cb = self.on_block          # 04.12 (mic_gate): блок уходит в PTT.feed_mic_block ВНЕ лока —
+        if cb is not None:          # callback аудио-потока не ждёт, пока PTT разберётся с событием
+            try:
+                cb(block, sr_copy)
+            except Exception:
+                pass
 
     def start(self):
         if self.ok:
             with self._lock:                 # 29.11 (аудит A.7): deque mutated during iteration больше невозможен
-                self.buf = list(self.pre)
+                # 04.12 (mic_gate): при гейте по микрофону pre-ролл — это тишина/шум ДО щелчка тангенты,
+                # в ASR он не нужен (щелчки и так срезает _clean_mic_gate_audio)
+                self.buf = [] if self.mic_gate else list(self.pre)
                 self.recording = True
                 self._rec_t0 = time.monotonic()
             self.want_model.set()        # the model loads (~1.7 s) while you speak
@@ -2339,7 +2495,7 @@ class Ears:
             return None
         self._sweep()                    # протухшие ключи — перед постановкой новой задачи
         job = time.monotonic()
-        self.jobs.put((job, audio, sr))
+        self.jobs.put((job, audio, sr, bool(self.mic_gate)))   # 04.12: флаг гейта — для чистки в _worker
         return job
 
     def _sweep(self):
@@ -2395,7 +2551,7 @@ class Ears:
                 last_use = time.monotonic()
             self.want_model.clear()
             try:
-                job, audio, sr = self.jobs.get(timeout=0.1)     # 29.11 (аудит A.7): sr снят в момент stop() —
+                job, audio, sr, is_gate = self.jobs.get(timeout=0.1)     # 29.11 (аудит A.7): sr снят в момент stop() —
             except queue.Empty:                                 # open() меняет self.sr асинхронно относительно jobs
                 # 24.11: выгрузка по простою — общий механизм для whisper и GigaAM (не свой таймер)
                 with self._lock:
@@ -2421,6 +2577,9 @@ class Ears:
             last_use = time.monotonic()
             text = ""
             try:
+                if is_gate:
+                    # 04.12 (mic_gate): срезать DC, щелчки тангенты и хвостовую тишину до записи/ASR
+                    audio = _clean_mic_gate_audio(audio, sr)
                 sf.write(ROOT / "last_ptt.wav", audio, sr)
                 peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
                 rms = float(np.sqrt(np.mean(np.square(audio)))) if len(audio) else 0.0
@@ -2579,6 +2738,8 @@ class Operator:
         self.last_topic = {}         # 1.33: actor -> intent последней темы (смена темы сбрасывает «уже говорил»)
         self.guest_pending = False   # «онлайн-конвой»: отвечаем гостю — дружба и настроение не меняются
         self.multi = False           # в реплике несколько вопросов — после ответа играем отбивку «по одному»
+        self.viewer_text = None      # 04.12: текст подкола зрителя для выбора отбивки troll (answer читает и обнуляет)
+        self.chat_intro_actor = None # 04.12: чей ответ из чата открыть подводкой viewer/intro (answer_op читает и обнуляет)
         self._hooked = set()         # hooks_pilot: зацепка — не чаще одной на актёра за сессию (ревью 15.11)
         self._paused = None          # 27.11 (стрим #18): нажатие на паузе — (job, monotonic) до конца STT
     REPEAT_MAX = 2
@@ -2726,7 +2887,12 @@ class Operator:
             fw = foreign_word(text)
             # only small talk goes to him; a real question («где заправиться?», «кто в эфире?») is for our drivers
             right_after = t_rel - ft < FOREIGN_HEARS_S and PLAYER.last_t < ft and intent in FOREIGN_SMALLTALK
-            if fl and fn < FOREIGN_MAX_REPLIES and (right_after or (fw and t_rel - ft < FOREIGN_WORD_S)):
+            # 05.12 (журнал Сергея, shturman v1.45): в ответ проезжему входим только при РЕАЛЬНОМ пуле
+            # ответов. У «ru» есть audio/reactions/foreign/ru (проезжий звучит), но НЕТ пулов
+            # foreign_warm/ru и foreign_reply/ru — старое условие перехватывало тангенту, foreign_reply()
+            # логировал «ответить нечем — реплики не озвучены» и выходил, проглатывая реплику игрока.
+            has_foreign_reply = bool(fl and (reaction_pool("foreign_warm", fl) or reaction_pool("foreign_reply", fl)))
+            if has_foreign_reply and fn < FOREIGN_MAX_REPLIES and (right_after or (fw and t_rel - ft < FOREIGN_WORD_S)):
                 if OVERLAY:
                     self._you_final(lid, text, t_rel)
                 log(f"тангента: «{text}» -> проезжему иностранцу ({fl})")
@@ -3612,7 +3778,8 @@ class Operator:
             return self.foreign_reply(kind, warm=warm)
         if group == "viewer":
             # 02.12 (stream_chat_reply_pilot): озвученный пул reactions.viewer — ответ зрителю
-            # чата (reply), подкол стримера (roast_driver) или четвёртая стена (fourth_wall).
+            # чата (reply), подкол стримера (roast_driver), четвёртая стена (fourth_wall),
+            # 04.12: отбивка на подкол самого водителя (troll — по теме вопроса, _troll_pick).
             # Чистая ветка: bond_add/mood_nudge/_maybe_cross/_maybe_hook НЕ выполняются (return).
             if who != "buh" and (self.deck.allowed is None or who not in self.deck.allowed
                                  or self.deck.offline(who)):
@@ -3626,7 +3793,14 @@ class Operator:
                     heard(pick[1])
                     log(f"ответ: viewer/{kind} (buh)")
                 return
-            pick = line_of("viewer", kind, who)
+            if kind == "troll":
+                # 04.12: тема подкола — из текста зрителя (кладёт stream_chat_reply_pilot);
+                # прочитали и сразу обнулили, чтобы не уехало в следующий ответ
+                vtxt = getattr(self, "viewer_text", None)
+                self.viewer_text = None
+                pick = _troll_pick(who, vtxt)
+            else:
+                pick = line_of("viewer", kind, who)
             if pick is None:
                 return
             if PLAYER.file(pick[1], who) == "ok":
@@ -4134,6 +4308,66 @@ def line_of(group, kind, actor):
     if not pool:
         return None               # only personal lines ("lv") and the friendship isn't there yet
     pick = mood_pick(fresh_first(pool))
+    heard(pick[1])
+    return pick
+
+
+# 04.12 (разбор стрима #23, пул reactions.viewer.troll): выбор отбивки по ТЕМЕ подкола —
+# vitek на «успеешь на свадьбу?» отвечает про сборы («Успею, успею!»), а не про трезвость.
+_TROLL_TXT = None                # ленивый кэш текстов пула (индекс = номер wav - 1)
+_TROLL_STOP = frozenset(         # служебные слова вопроса — не тема подкола
+    "и а но что как ты вы он она оно это тот эта все еще уже вот там тут тебя тебе вас вам "
+    "для при про над под без не со во от до за по на в с у о об же ли бы ну да нет вообще "
+    "правда скажи скажите расскажи расскажите честно".split())
+
+
+def _troll_texts():
+    """Тексты reactions.viewer.troll из level3_eleven.json (лениво, один раз).
+    Привязка к wav пула — по 1-based индексу: int(Path(wav).stem) - 1."""
+    global _TROLL_TXT
+    if _TROLL_TXT is None:
+        try:
+            _TROLL_TXT = [str(x.get("text") or "") for x in
+                          (load_phrases().get("reactions", {}).get("viewer", {})
+                           .get("troll") or []) if isinstance(x, dict)]
+        except Exception as e:
+            log(f"viewer/troll: тексты пула не прочитались ({e!r}) — выбор случайный")
+            _TROLL_TXT = []
+    return _TROLL_TXT
+
+
+def _troll_stems(text):
+    """Стемы (первые 4 буквы слов от 4 букв) текста — грубые корни для тематического матча
+    («успеешь»/«успею» -> «успе», «трезвый»/«трезвость» -> «трез»)."""
+    return {w[:4] for w in re.findall(r"[а-яa-z]{4,}", (text or "").lower().replace("ё", "е"))
+            if w not in _TROLL_STOP}
+
+
+def _troll_pick(who, vtxt):
+    """(who, wav) отбивки troll по теме подкола vtxt; темы не нашлось (0 совпадений) или
+    текст вопроса не доехал — обычный line_of (случайная свежая отбивка этого водителя)."""
+    pool = [x for x in reaction_pool("viewer", "troll") if x[0] == who]
+    if not pool:
+        return None
+    want = _troll_stems(vtxt)
+    best, best_score = [], 0
+    if want:
+        texts = _troll_texts()
+        for cand in pool:
+            try:
+                idx = int(Path(cand[1]).stem) - 1        # wav NN.wav -> текст troll[NN-1]
+            except (TypeError, ValueError):
+                continue
+            if not 0 <= idx < len(texts):
+                continue
+            score = len(want & _troll_stems(texts[idx]))
+            if score > best_score:
+                best, best_score = [cand], score
+            elif score == best_score and score > 0:
+                best.append(cand)
+    if not best:
+        return line_of("viewer", "troll", who)
+    pick = random.choice(fresh_first(best))              # недавно звучавшие — в хвост
     heard(pick[1])
     return pick
 
@@ -4782,7 +5016,7 @@ def ptt_test():
     """Печатает каждое нажатие кнопки руля (диагностика тангенты). 28.11: переведено с pygame на
     winmm — в frozen-exe pygame нет (radio.spec excludes), а --ptt-test нужен именно в exe.
     Та же пара (_winmm_buttons, winmm) обслуживает и боевой PTT, и диалог переназначения."""
-    mm = ctypes.WinDLL("winmm")
+    mm = _winmm_dll()
     print("Нажимай кнопки на руле, Ctrl+C - выход.")
     prev, known = {}, set()
     while True:
@@ -5364,7 +5598,10 @@ def main(argv):
 
             btn_frame = tk.Frame(root)
             btn_frame.pack(pady=15)
-            ttk.Button(btn_frame, text="Отмена", command=cleanup).pack()
+            # 04.12: USB-тангента (кнопка в цепи микрофона) не даёт событий — выбирается явной кнопкой
+            ttk.Button(btn_frame, text="USB-тангента (микрофон)",
+                       command=lambda: got(("mic_gate", 0), "USB-тангента (по микрофону)")).pack(side="left", padx=6)
+            ttk.Button(btn_frame, text="Отмена", command=cleanup).pack(side="left", padx=6)
 
             def poll_buttons():
                 if result["ptt"] or result["stopped"] or not root.winfo_exists():
@@ -5421,9 +5658,9 @@ def main(argv):
                     log(f"ошибка обработки мыши: {e!r}", tb=traceback.format_exc())
 
             try:
-                mm = ctypes.WinDLL("winmm")
-                with _WINMM_LOCK:
-                    mm.joyConfigChanged(0)
+                # 06.12: единый хэндл с сигнатурами; разовый joyConfigChanged(0) убран и здесь —
+                # перечисление видит текущие устройства без переинициализации winmm (краш 0xc0000374)
+                mm = _winmm_dll()
                 result["base"] = _winmm_buttons(mm)
                 log(f"переназначение кнопки: найдено устройств {len(result['base'])}")
             except Exception as e:
@@ -5445,12 +5682,19 @@ def main(argv):
 
             if result["ptt"]:
                 try:
-                    cfg["ptt"] = {"device": result["ptt"][0], "button": result["ptt"][1]}
-                    update_cfg(lambda cur: cur.__setitem__("ptt", {"device": result["ptt"][0],
-                                                                   "button": result["ptt"][1]}))   # атомарно + .bak
+                    if result["ptt"][0] == "mic_gate":
+                        # 04.12: USB-тангента — backend mic_gate (по сигналу микрофона), кнопка условная
+                        new_ptt = {"device": "mic_gate", "button": 0, "backend": "mic_gate"}
+                    else:
+                        new_ptt = {"device": result["ptt"][0], "button": result["ptt"][1]}
+                    cfg["ptt"] = new_ptt
+                    update_cfg(lambda cur: cur.__setitem__("ptt", new_ptt))   # атомарно + .bak
                     log(f"кнопка рации переназначена: {result['ptt']}")
                     ptt.want_rebind = cfg["ptt"]        # applied by the very next poll() — restart not needed
-                    tray.notify(f"Кнопка рации: {result['ptt'][0]}, {result['ptt'][1]}.\nЖмите её в эфире — перезапуск не нужен.")
+                    if result["ptt"][0] == "mic_gate":
+                        tray.notify("Кнопка рации: USB-тангента (по микрофону).\nЖмите её в эфире — перезапуск не нужен.")
+                    else:
+                        tray.notify(f"Кнопка рации: {result['ptt'][0]}, {result['ptt'][1]}.\nЖмите её в эфире — перезапуск не нужен.")
                 except Exception as e:
                     log(f"кнопка рации: не удалось сохранить {e!r}")
                     tray.notify(f"Не удалось сохранить настройку ({e})")
@@ -5739,16 +5983,36 @@ def main(argv):
 
     def answer_op():
         """op.answer() с учётом гостя: пока отвечаем на фразу гостя, дружба и настроение не меняются
-        (решение пользователя 12.11: дружба гостю на этапе 1 не пишется)."""
+        (решение пользователя 12.11: дружба гостю на этапе 1 не пишется).
+        04.12 (разбор стрима #23): ответ зрителю чата на обычный интент открывается короткой
+        подводкой «отвечаю чату» (reactions.viewer.intro, chat_intro_actor ставит
+        stream_chat_reply_pilot); обёртка GUEST_QUIET накрывает и подводку, и сам ответ."""
+        def _run():
+            intro_who = getattr(op, "chat_intro_actor", None)
+            if intro_who:
+                op.chat_intro_actor = None
+                if world and intro_who in world.inside and not deck.offline(intro_who):
+                    pick = line_of("viewer", "intro", intro_who)
+                    if pick:
+                        res = PLAYER.file(pick[1], intro_who)
+                        if res == "ok":
+                            log(f"ответ: viewer/intro ({intro_who})")
+                            if not PLAYER.idle(0.35):
+                                op.pending = None      # эфир ушёл из-под ответа — не догоняем
+                                return
+                        else:
+                            op.pending = None          # подводка не сыграла (ptt/ошибка) — ответ сгорает
+                            return
+            op.answer()
         if getattr(op, "guest_pending", False):
             op.guest_pending = False
             GUEST_QUIET[0] += 1
             try:
-                op.answer()
+                _run()
             finally:
                 GUEST_QUIET[0] -= 1
         else:
-            op.answer()
+            _run()
 
     fines = Fines()
     bus = Bus()                              # 23.11: автобусный DLC — детектор по vehicle id (RenCloud @2428)
@@ -5782,8 +6046,8 @@ def main(argv):
     # цикл; маршрутизатор решает, КОМУ отвечать (позывной/«!»-команда), и держит кулдауны.
     # Кулдауны фиксирует commit() только после реальной постановки ответа в эфир.
     chat_q = _queue_mod.Queue()
-    chat_router = streamchat.ChatRouter(global_cool_s=float(cfg.get("stream_chat_cool_s", 35)),
-                                        user_cool_s=float(cfg.get("stream_chat_user_cool_s", 120)),
+    chat_router = streamchat.ChatRouter(global_cool_s=float(cfg.get("stream_chat_cool_s", 20)),
+                                        user_cool_s=float(cfg.get("stream_chat_user_cool_s", 45)),
                                         ad_cool_s=float(cfg.get("stream_chat_ad_cool_s", 300)),
                                         allow_roast=bool(cfg.get("stream_chat_allow_roast", True)))
 
@@ -5916,6 +6180,8 @@ def main(argv):
                         op.pending = None
                         op.waiting = None
                         op.guest_pending = False
+                        op.chat_intro_actor = None
+                        op.viewer_text = None
                         log("тангента (гость): эфир занят")
                     else:
                         log("тангента (гость): отпустил, эфир свободен")
@@ -6297,6 +6563,8 @@ def main(argv):
                 op.pending = None            # nobody talks over you
                 op.waiting = None
                 op.guest_pending = False
+                op.chat_intro_actor = None   # 04.12: подводка чата не уезжает в следующий ответ
+                op.viewer_text = None
                 continue
             if op.waiting:
                 op.poll_ears()               # your words are being recognised
@@ -6312,6 +6580,8 @@ def main(argv):
                 else:
                     op.pending = None        # paused / no game: the answer is lost
                     op.guest_pending = False
+                    op.chat_intro_actor = None
+                    op.viewer_text = None
                 next_at = max(next_at, driving_s + 40)   # no chatter right on top of the answer
                 continue
             # 1.2 «помолчим»: тишина истекла сама (игрок её не срывал) — кто-то из приятелей возвращается первым
@@ -6730,7 +7000,9 @@ def main(argv):
                         FOREIGN_LAST[:] = [lang, time.monotonic(), 0]
                         foreign_valve_note_play(foreign_valve, time.monotonic(), lang)
                         # 22.11 (foreign80): с шансом наш водитель, знающий язык, откликнется на филлер
-                        if (random.random() < FOREIGN_ANS_P
+                        # 05.12 (журнал Сергея): только языки из LANG_SPEAKERS — иначе для «ru» через 4-9 с
+                        # в лог сыпалось ложное «проезжему ответить некому (языка не знает никто из зоны)»
+                        if (lang in LANG_SPEAKERS and random.random() < FOREIGN_ANS_P
                                 and time.monotonic() - FOREIGN_ANS[0] > FOREIGN_ANS_COOLDOWN
                                 and not FOREIGN_ANS[1]):
                             FOREIGN_ANS[1] = (time.monotonic() + random.uniform(4.0, 9.0),
@@ -6805,12 +7077,16 @@ def main(argv):
                         # 02.12 (пул reactions.viewer): подкол стримера/четвёртая стена из чата —
                         # сразу озвученная реплика, МИМУЯ op._decide (ложные стемы
                         # «поворот/тормоза/супермаркет» не должны перебивать подкол/четвёртую стену)
-                        if cev.get("viewer_kind") in ("roast_driver", "fourth_wall") \
+                        # 04.12: + troll (подкол самого водителя) — текст вопроса едет в
+                        # op.viewer_text для тематического выбора отбивки (answer() читает/обнуляет)
+                        if cev.get("viewer_kind") in ("roast_driver", "fourth_wall", "troll") \
                                 and any(x[0] == cev["who"]
                                         for x in reaction_pool("viewer", cev["viewer_kind"])):
                             op.pending = (now + random.uniform(1.6, 2.0), "viewer",
                                           cev["viewer_kind"], cev["who"], cev["who"])
+                            op.viewer_text = cev["text"]
                         else:
+                            op.viewer_text = None            # не troll — старый текст подкола не тащим
                             ov_saved, OVERLAY = OVERLAY, None    # сырой текст зрителя — не в оверлей
                             GUEST_QUIET[0] += 1                  # гость/чат: notes.log, HUSH/CARE-окна,
                             try:                                 # поручения и дружба игрока не трогаются
@@ -6833,6 +7109,11 @@ def main(argv):
                                 op.pending = (t_pend, "viewer", "reply", cev["who"], cev["who"])
                         if op.pending:
                             op.guest_pending = True          # ответ зрителю: дружба/настроение не пишутся
+                            # 04.12 (разбор стрима #23): обычный интент из чата (where/family/song/
+                            # how_are_you/horn/joke...) открываем подводкой «отвечаю чату»
+                            # (viewer/intro в answer_op); для viewer-пулов и не-actor — без подводки
+                            op.chat_intro_actor = cev["who"] if (cev["kind"] == "actor"
+                                                                 and op.pending[1] != "viewer") else None
                             if cev["kind"] == "actor":
                                 target_label = (ACTORS.get(cev["who"]) or {}).get(
                                     "name", cev["who"]).split(" (")[0]

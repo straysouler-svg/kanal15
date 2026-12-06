@@ -402,14 +402,14 @@ async function tick(){
   const s=await (await fetch('/state',{cache:'no-store'})).json();
   const lines=s.lines.filter(l=>l.kind!=='sys'&&s.now-l.t<dwell(l));   /* 22.11: sys — только в /journal; dwell — ниже */
   const cur=lines.length?lines[lines.length-1]:null;
-  if(CINEMA){                          /* 28.11: киносплит — одна строка вместо ленты */
-   const id=cur?cur.id:-1, txt=cur?cur.text:'';
-   if(id!==last||txt!==lasttxt){last=id;lasttxt=txt;renderCinema(lines,cur)}
-  }else{
   talker=(cur&&cur.kind==='radio'&&s.now-cur.t<8)?cur.who:null;
   const z=document.getElementById('zone');
   z.innerHTML=s.inside.length?'в зоне рации:'+s.inside.map(c=>'<span class="chip'+(c.n===talker?' talk':'')+'">'+esc(c.n)+(c.s?'<span class="s">'+esc(c.s)+'</span>':'')+'</span>').join('')
                             :'<span class="quiet">в зоне рации никого</span>';
+  if(CINEMA){                          /* 28.11: киносплит — одна строка вместо ленты */
+   const id=cur?cur.id:-1, txt=cur?cur.text:'';
+   if(id!==last||txt!==lasttxt){last=id;lasttxt=txt;renderCinema(lines,cur)}
+  }else{
   const id=cur?cur.id:-1, txt=cur?cur.text:'';
   if(id!==last||txt!==lasttxt){   /* 22.11: pending-строка меняет текст на месте — перерисовываем и тогда */
    last=id; lasttxt=txt;

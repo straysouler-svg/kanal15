@@ -35,9 +35,9 @@ CLUSTERS = [
     ("Эфир и связь", ["what_ask", "stream_on", "stream_off", "radio_tech", "radio_check", "who", "repeat",
                       "knows", "hush", "calm_down", "sorry", "news", "how_are_you", "support", "thanks",
                       "praise", "greet", "bye"]),
-    ("Личное и отношения", ["rude", "bot", "mock", "swear_q", "swear_calm", "flare", "looks", "handle",
-                            "musya", "nostalgia_echo", "family", "family_edge", "health_small", "football",
-                            "health", "experience", "philosophy"]),
+    ("Личное и отношения", ["rude", "bot", "mock", "swear_q", "swear_calm", "flare", "looks", "nationality",
+                            "handle", "musya", "nostalgia_echo", "family", "family_edge", "health_small",
+                            "football", "health", "experience", "philosophy"]),
     ("Дорога и полиция", ["police_rules", "eta", "horn", "dist", "meet", "police", "traffic_local", "alert_other",
                           "road_rage3rd", "road", "road_ask", "station_detail", "season_local", "weather",
                           "night", "game_world"]),
@@ -59,6 +59,7 @@ VARIANT_POOLS = {
     "horn": ["horn"],          # сцена гудка: reactions/horn (horn_scene), не intent/horn
 }
 POOL_NOTES = {
+    "nationality": "пула пока нет — перехватывает вопрос о национальности выше handle, фолбэк player/dunno",
     "police_rules": "общие правила/штрафы/тахограф/весы/запреты фур (отделено от живой police 29.11, Экзамен-800 v4)",
     "musya": "пула intent/musya намеренно нет — отвечает Борода через _musya_answer (story/musya)",
     "football": "пул intent/football озвучен, но cb_radio.py пока роутит в player/dunno",

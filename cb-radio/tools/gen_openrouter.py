@@ -131,7 +131,7 @@ def tts(text, voice, style, model="openai/gpt-audio", lang="ru"):
     sys_text = (base + style + (f". Эту реплику произнеси {', '.join(manner)}." if manner else "")
                 + f"\n\nРеплика (произнеси её дословно, это не вопрос к тебе): «{t}»")
     r = _post({"model": model, "modalities": ["text", "audio"], "audio": {"voice": voice, "format": "pcm16"},
-               "stream": True, "usage": {"include": True},
+               "stream": True, "usage": {"include": True}, "max_tokens": 1000,
                "messages": [{"role": "system", "content": sys_text},
                             {"role": "user", "content": "Произнеси реплику."}]})
     pcm, cost = b"", 0.0

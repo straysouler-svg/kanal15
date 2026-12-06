@@ -7,6 +7,7 @@ Audio goes to audio/variants/<variant>/<same path> (tools/gen_variants.py); the 
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +43,26 @@ PERSONAL = {
                         "student": [("Алексей", 3), (ALIVE, 1)], "professor": [("Алексей", 3), (ALIVE, 1)],
                         "lisa": [(ALIVE, 2), ("Лёха", 1)], "rustam": [("Алексей", 3), (ALIVE, 1)]},
               "cases": {"Железякой": "Лёхой", "Железяке": "Лёхе"}},
+    # 04.12: Сергей, позывной «Штурман». «ten» — СТРОГО 100% «Штурман» (без «Серёги»/«Сергея»)
+    "shturman": {"handle": "Штурман",
+                 "forms": {"ten": [("Штурман", 1)],
+                           "ment": [("Штурман", 2), ("Сергей", 1)],
+                           "vera": [("Штурман", 2), ("Сергей", 1)],
+                           "professor": [("Сергей", 3), ("Штурман", 1)],
+                           "yanek": [("Сергей", 3), ("Штурман", 1)],
+                           "rustam": [("Сергей", 3), ("Штурман", 1)],
+                           "student": [("Сергей", 2), ("Штурман", 2)],
+                           "mihalych": [("Серёга", 2), ("Штурман", 2)],
+                           "boroda": [("Серёга", 2), ("Штурман", 1)],
+                           "stas": [("Серёга", 2), ("Штурман", 2)],
+                           "kardan": [("Серёга", 2), ("Штурман", 1)],
+                           "bahti": [("Серёга", 2), ("Штурман", 1)],
+                           "vitek": [("Серёга", 2), ("Штурман", 1)],
+                           "lisa": [("Серёжа", 2), ("Штурман", 1)],
+                           "lastochka": [("Серёжа", 2), ("Штурман", 1)],
+                           "petrovna": [("Серёженька", 1)],
+                           "sova": [("Серёженька", 2), ("Серёжа", 1)]},
+                 "cases": {"Железякой": "Сергеем", "Железяке": "Сергею"}},
 }
 
 # neutral: the name is the subject of the sentence -> rewrite by hand
@@ -91,20 +112,42 @@ def neutral(text):
 
 
 def main():
+    # 04.12: --only <вариант> — заполнить ТОЛЬКО v_<вариант> (остальные v_* не трогаем);
+    # без флага поведение прежнее (все варианты + v_neutral)
+    only = None
+    argv = sys.argv[1:]
+    if "--only" in argv:
+        i = argv.index("--only")
+        if i + 1 >= len(argv):
+            raise SystemExit("make_variants.py --only <вариант>: вариант не указан")
+        only = argv[i + 1]
+    else:
+        eq = next((a for a in argv if a.startswith("--only=")), None)
+        if eq:
+            only = eq.split("=", 1)[1]
+    if only is not None and only not in PERSONAL:
+        raise SystemExit(f"неизвестный вариант «{only}» (есть: {', '.join(PERSONAL)})")
     d = json.loads(F.read_text(encoding="utf-8"))
     rows = []
 
-    def handle_line(path, ln):
-        if "Железяк" not in ln["text"] or ln["actor"] == "soroka":
+    def handle_line(path, ln, actor=None):
+        if not isinstance(ln, dict):                      # 04.12: knows/buh/foreign_ans — строки без вариантов
             return
-        for who, spec in PERSONAL.items():
+        actor = ln["actor"] if actor is None else actor   # у сольных фраз actors.<id>.phrases ключа "actor" нет
+        if "Железяк" not in ln["text"] or actor == "soroka":
+            return
+        for who in ([only] if only else PERSONAL):
+            spec = PERSONAL[who]
             t = ln["text"]
             for case, form in spec["cases"].items():
                 t = t.replace(case, form)
-            ln[f"v_{who}"] = t.replace("Железяка", pick_form(ln["actor"], path, who))
-        # 12.11: ручной вариант из gaps_neutral (уже в json) важнее авто-генерации — не затираем
-        ln["v_neutral"] = ln.get("v_neutral") or NEUTRAL.get(path) or neutral(ln["text"])
-        rows.append((path, ln["actor"], ln["v_alive"], ln["v_neutral"]))
+            ln[f"v_{who}"] = t.replace("Железяка", pick_form(actor, path, who))
+        if only is None:
+            # 12.11: ручной вариант из gaps_neutral (уже в json) важнее авто-генерации — не затираем
+            ln["v_neutral"] = ln.get("v_neutral") or NEUTRAL.get(path) or neutral(ln["text"])
+            rows.append((path, actor, ln["v_alive"], ln["v_neutral"]))
+        else:
+            rows.append((path, actor, ln[f"v_{only}"], ln.get("v_neutral", "")))
 
     for sid, ls in d["scenes"].items():
         for i, ln in enumerate(ls, 1):
@@ -117,12 +160,17 @@ def main():
                 continue
             for i, ln in enumerate(ls, 1):
                 handle_line(f"reactions/{g}/{k}/{i:02d}", ln)
+    for ac, a in d["actors"].items():                     # 04.12: сольные фразы тоже зовут игрока «Железякой»
+        for i, ln in enumerate(a.get("phrases", []), 1):
+            if isinstance(ln, dict):
+                handle_line(f"level3/{ac}/{i:02d}", ln, ac)
     src = Path(__file__).with_name("add_night_cast.py").read_text(encoding="utf-8")
     ns = {"json": json}
     exec(src[src.index("def dump("):src.index("F.write_text(")], ns)
     F.write_text(ns["dump"](d) + "\n", encoding="utf-8")
+    label = "К" if only is None else f"v_{only}"
     for p, a, k, n in rows:
-        print(f"{p:34} {a:9}\n    К: {k}\n    Н: {n}")
+        print(f"{p:34} {a:9}\n    {label}: {k}\n    Н: {n}")
     print(len(rows), "реплик")
 
 

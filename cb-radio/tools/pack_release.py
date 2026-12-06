@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import release_manifest  # noqa: E402
 _root_mods, _tools_mods = release_manifest.load()
 CODE = [f"{m}.py" for m in _root_mods] + [f"tools/{m}.py" for m in _tools_mods]
-HANDLE = {"kirill": "Сиди-Посиди", "alive": "Пятьдесят пятый", "neutral": ""}   # alive = blogger TheAlive55 (Алексей)
+HANDLE = {"kirill": "Сиди-Посиди", "alive": "Пятьдесят пятый", "neutral": "", "shturman": "Штурман"}   # alive = blogger TheAlive55 (Алексей)
 README = r"""# CB-рация для Euro Truck Simulator 2
 
 Живой эфир дальнобойщиков: водители едут своими рейсами, ты слышишь тех, кто рядом,
@@ -198,7 +198,7 @@ def main(variant):
                     personal_rel |= {f"reactions/{g}/{k}/{base + i:02d}" for i in range(1, len(lines) + 1)}
         except (OSError, ValueError):
             pass
-    n = skipped = 0
+    n = skipped = fallback_neutral = 0
     for sub in ("level3", "scenes", "reactions", "fx"):
         for f in sorted((A / sub).rglob("*.wav")):
             rel = f.relative_to(A).with_suffix("").as_posix()
@@ -217,8 +217,14 @@ def main(variant):
             if rel in handle_rel:
                 v = var_dir / (rel + ".wav")
                 if not v.exists():
-                    skipped += 1
-                    continue
+                    # 04.12: именного wav ещё нет (сборка до gen_variants) — нейтральный вместо пропуска строки
+                    vn = A / "variants" / "neutral" / (rel + ".wav")
+                    if vn.exists():
+                        v = vn
+                        fallback_neutral += 1
+                    else:
+                        skipped += 1
+                        continue
                 src = v
             elif sub in ("reactions", "scenes"):
                 idx = f.parent / ("index.json" if sub == "reactions" else "scene.json")
@@ -393,14 +399,16 @@ def main(variant):
         (out / name).write_text("@echo off\r\nchcp 65001 >nul\r\ntitle CB-рация (ETS2)\r\n"
                                 f"\"%~dp0.venv\\Scripts\\python.exe\" -W ignore \"%~dp0cb_radio.py\"{arg}\r\npause\r\n",
                                 encoding="utf-8")
-    who = {"kirill": "Кирилл, Сиди-Посиди", "alive": "Алексей, Лёха, Пятьдесят пятый"}.get(variant, "без обращения по имени")
+    who = {"kirill": "Кирилл, Сиди-Посиди", "alive": "Алексей, Лёха, Пятьдесят пятый",
+           "shturman": "Сергей, Серёжа, Штурман"}.get(variant, "без обращения по имени")
     (out / "README.md").write_text(README.format(who=who), encoding="utf-8")
     # never ship secrets / personal files / live-state artifacts (crash.log — след selftest в папке сборки)
     bad = [p for p in out.rglob("*") if p.is_file() and (p.name.endswith("_key.txt") or p.name in
            ("state.json", "world_state.json", "hazards.json", "cb_radio.log", "crash.log", "last_ptt.wav"))]
     assert not bad, bad
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
-    print(f"{variant}: {n} звуков, пропущено без варианта {skipped}, размер {size / 1e6:.1f} МБ -> {out}")
+    print(f"{variant}: {n} звуков, пропущено без варианта {skipped}, нейтральных вместо именных {fallback_neutral}, "
+          f"размер {size / 1e6:.1f} МБ -> {out}")
 
 
 if __name__ == "__main__":

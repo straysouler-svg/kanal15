@@ -353,7 +353,16 @@ def test_classify_viewer_kind():
     assert ck("") is None and ck(None) is None
     # подкол важнее стены: маркеры roast перекрывают маркеры экрана
     assert ck("Зрители, посмотри как он в поворот зашёл") == "roast_driver"
-    print("11) classify_viewer_kind: roast_driver/fourth_wall/bot->None/приоритет подкола: OK")
+    # 04.12 (разбор стрима #23): подкол/провокация в адрес самого водителя -> troll
+    assert ck("Петровна, ты одета?") == "troll"
+    assert ck("Михалыч, где красные труселя?") == "troll"
+    assert ck("Ты вообще трезвый?") == "troll"
+    # обычный вопрос про еду — НЕ подкол («ты поел»/«поела» — с границей слова)
+    assert ck("Михалыч, где поесть, суп есть?") is None
+    # приоритет roast_driver и fourth_wall выше troll
+    assert ck("Зрители, посмотри как он в поворот зашёл, пьяный") == "roast_driver"
+    assert ck("Весь чат видел, ты выпил?") == "fourth_wall"
+    print("11) classify_viewer_kind: roast_driver/fourth_wall/troll/bot->None/приоритет подкола: OK")
 
 
 # ---------------------------------------------------------------- parse_action: поле viewer_kind (02.12)
@@ -399,7 +408,13 @@ def test_intents_exam100_fixes():
     # без адресата — как раньше (swear, None); прямая брань в адрес — rude, не swear
     assert u("Шел медведь по лесу, зашел на мину и сгорел нахуй") == ("swear", None)
     assert u("Палыч, иди нахуй") == ("rude", "ment")
-    print("13) intents экзамен-100: покататься/супермаркет/баранка/Сова-граф/Самарканд-swear: OK")
+    # 6. 04.12 (разбор стрима #23): вставные слова между глаголом и «музыку» — белый список;
+    # «прибавь газу, музыка тихая» — НЕ music_up («газу» не вставка); «по национальности» — nationality
+    assert u("Сова, убавь, пожалуйста, музыку у себя") == ("music_down", "sova")
+    assert u("прибавь газу, музыка тихая")[0] != "music_up", u("прибавь газу, музыка тихая")
+    assert u("Янэк. А ты кто по национальности?") == ("nationality", "yanek")
+    print("13) intents экзамен-100: покататься/супермаркет/баранка/Сова-граф/Самарканд-swear/"
+          "музыка-gap/национальность: OK")
 
 
 # ---------------------------------------------------------------- логирование ingest/pop_ready + интервал опроса (03.12)
@@ -431,6 +446,39 @@ def test_router_logging_and_poll_interval():
     print("14) ChatRouter/streampeek: логи принято/неизвестная/протухло, POLL 12 с, max_age 90 с: OK")
 
 
+# ---------------------------------------------------------------- фиксы стрима #23 (04.12)
+def test_router_stream23_fixes():
+    # новые дефолтные кулдауны ChatRouter (были 35/120/90; max_age прежний)
+    r = streamchat.ChatRouter()
+    assert r.global_cool_s == 20.0, r.global_cool_s
+    assert r.user_cool_s == 45.0, r.user_cool_s
+    assert r.actor_cool_s == 35.0, r.actor_cool_s
+    assert r.max_age_s == 90.0, r.max_age_s
+    # хвостовая пунктуация первого токена не мешает «!»-команде
+    jk = r.parse_action("!анекдот!")
+    assert jk == {"kind": "joke", "who": None, "text": "расскажи анекдот",
+                  "target": "!анекдот"}, jk
+    rc = r.parse_action("!перекличка?")
+    assert rc == {"kind": "rollcall", "who": None, "text": "кто в эфире",
+                  "target": "!перекличка"}, rc
+    # «!» + обращение по позывному — разбирается без ведущего «!», адресат доезжает
+    a = r.parse_action("!Студент, куда едешь?")
+    assert a["kind"] == "actor" and a["who"] == "student" and a["intent"] == "where", a
+    assert a["text"] == "Студент, куда едешь?", a
+    g = r.parse_action("!Янек привет!")
+    assert g["kind"] == "actor" and g["who"] == "yanek", g
+    # неизвестная «!»-команда — по-прежнему None (ingest логирует «неизвестная команда»)
+    assert r.parse_action("!баланс") is None
+    logs = []
+    assert r.ingest(_msg_t("!баланс", author="Петя"), 1000.0, log=logs.append) is False
+    assert any("чат-эфир: неизвестная команда от Петя — пропуск" in m for m in logs), logs
+    # голый «!» / «!» с пробелами — игнор без падений
+    assert r.parse_action("!") is None
+    assert r.parse_action("!  ") is None
+    print("15) ChatRouter стрим #23: дефолты 20/45/35/90, «!анекдот!», «!перекличка?», "
+          "«!Студент, куда едешь?», неизвестная «!баланс»: OK")
+
+
 def main():
     test_parse_irc_line()
     test_safe_author()
@@ -448,7 +496,8 @@ def main():
     test_parse_action_viewer_kind()
     test_intents_exam100_fixes()
     test_router_logging_and_poll_interval()
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ: 14/14")
+    test_router_stream23_fixes()
+    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ: 15/15")
 
 
 if __name__ == "__main__":

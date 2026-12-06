@@ -208,18 +208,31 @@ _VIEWER_WALL_RE = re.compile(
     r"зрител|сотни людей|весь чат|весь наш чат|весь стрим|на стриме|в этой игре|в интернете"
     r"|виртуальн|пиксельн|в папке|алгоритм|выключит раци|куда вы все пропада|реально в кабине"
     r"|живые ли|ты вообще человек|за вами сейчас", re.I)
+# 04.12 (разбор стрима #23, пул reactions.viewer.troll): подкол/провокация зрителя В АДРЕС
+# самого водителя («одета?», «трезвый?», «красные труселя?»). Проверяется ПОСЛЕ roast/wall —
+# они про стримера и экран. Текст уже нормализован (lower + ё->е). «ты поел»/«поела» — с
+# границей слова, чтобы «где поесть, суп есть?» (обычный food-вопрос) сюда не попадал.
+_VIEWER_TROLL_RE = re.compile(
+    r"одет[аы]?\b|в трус|трусел|без штанов|гол(ая|ый)|трезв|выпил|бух(ой|аешь|нул)|пьян"
+    r"|мало подписчик|мало слушател|ты глух|глуховат|мрачн|строг(ая|ий)|надоел плов|в кредит"
+    r"|успеешь на свадьб|ты поел|поела\b|йогурт|скучн[оа]|сплетн|дешев.*заправк|сам.*штраф"
+    r"|в кадре|в америк|по-английски|по английски", re.I)
 
 
 def classify_viewer_kind(text, intent=None):
     """02.12 (stream_chat_reply_pilot): текст обращения зрителя -> озвученный пул
     reactions.viewer: "roast_driver" (подкол стримера в 3-м лице про вождение/косяки),
     "fourth_wall" (четвёртая стена: экран/зрители/игра; интент "bot" — про самих персонажей —
-    сюда НЕ входит), иначе None (обычный ответ — пул reactions.viewer.reply)."""
+    сюда НЕ входит), 04.12: "troll" (подкол/провокация в адрес самого водителя — «одета?»,
+    «трезвый?»; ниже roast/wall по приоритету), иначе None (обычный ответ — пул
+    reactions.viewer.reply)."""
     t = (text or "").lower().replace("ё", "е")
     if _VIEWER_ROAST_RE.search(t):
         return "roast_driver"
     if intent != "bot" and _VIEWER_WALL_RE.search(t):
         return "fourth_wall"
+    if _VIEWER_TROLL_RE.search(t):
+        return "troll"
     return None
 
 
@@ -236,7 +249,9 @@ class ChatRouter:
     BOTS = ("nightbot", "streamelements", "moobot", "fossabot", "streamlabs",
             "wizebot", "soundalerts", "botrix", "sery_bot", "streamholics")
 
-    def __init__(self, global_cool_s=35.0, user_cool_s=120.0, actor_cool_s=90.0,
+    # 04.12 (разбор стрима #23): дефолтные кулдауны ужаты (глоб. 35->20, зритель 120->45,
+    # актёр 90->35) — чат на стриме ждал ответа слишком долго; max_age_s прежний (90).
+    def __init__(self, global_cool_s=20.0, user_cool_s=45.0, actor_cool_s=35.0,
                  ad_cool_s=300.0, mystic_cool_s=300.0, rollcall_cool_s=180.0,
                  max_age_s=90.0, allow_roast=True):
         self.global_cool_s = float(global_cool_s)
@@ -263,7 +278,9 @@ class ChatRouter:
         if not text:
             return None
         low = text.lower()
-        first = low.split(" ", 1)[0]
+        # 04.12 (разбор стрима #23): хвостовая пунктуация первого токена не мешает команде —
+        # «!анекдот!» / «!перекличка?» распознаются как «!анекдот» / «!перекличка»
+        first = low.split(" ", 1)[0].rstrip(".,!?:;…")
         if first in ("!реклама", "!ad", "!ads"):
             return {"kind": "ad", "who": None, "text": text, "target": "!реклама"}
         if first in ("!перекличка", "!кто", "!who"):
@@ -281,7 +298,14 @@ class ChatRouter:
             else:
                 body = f"бухгалтерия, {after}"   # иначе op._decide потеряет адресата buh
             return {"kind": "buh", "who": "buh", "text": body, "target": "Бухгалтерии"}
-        intent, who = intents.understand(text)
+        # 04.12 (разбор стрима #23): строка с «!», не совпавшая с командами, разбирается как
+        # обычное обращение БЕЗ ведущего «!» — «!Студент, куда едешь?» / «!Янек привет!»
+        # адресуются водителю. Пустой остаток («!», «!?!») — игнор; без адресата — по-прежнему
+        # None, чтобы ingest() залогировал неизвестную команду.
+        probe = text.lstrip("!").strip() if text.startswith("!") else text
+        if not probe:
+            return None
+        intent, who = intents.understand(probe)
         if who is None:
             return None                     # болтовня зрителей между собой — игнор
         if re.search(r"\bзаметк[а-яё]*", low) \
@@ -290,8 +314,8 @@ class ChatRouter:
         if not self.allow_roast and intent in ("rude", "mock", "swear"):
             return None
         return {"kind": "buh" if who == "buh" else "actor", "who": who,
-                "intent": intent, "text": text, "target": who,
-                "viewer_kind": classify_viewer_kind(text, intent)}
+                "intent": intent, "text": probe, "target": who,
+                "viewer_kind": classify_viewer_kind(probe, intent)}
 
     def ingest(self, msg, now, log=None):
         """Сообщение из chat_q -> pending. -> bool (принято в очередь).

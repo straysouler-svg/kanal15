@@ -1,0 +1,18 @@
+{
+ "_comment": "05.12 (журнал Сергея, shturman v1.45): 4 фразы из журнала. 1) «Кто в канале?» — who (новый стем «кто в канале» рядом с «кто на канале»): перекличка (intent/who | world/rollcall | player/greet), а не dunno/not_heard. 2) «Да понатыкано камер на каждом километре.» — police (стем «камер » с хвостовым пробелом, «камертон» не ловится): предупреждение -> _police_ack, подтверждение приёма player/ack (пул intent/police_ack ещё не озвучен), не not_heard; wait_s 30 — вне окна «ответ ему» (25 с), иначе remap «уже говорил» (player/already) после mini_police экзамена. 3) «А ты куда спешишь?» — where (стем «куда спешиш»): ответ про маршрут (lane/<город> | intent/route | intent/where), не dunno; wait_s 30 — вне окна «ответ ему» (25 с), чтобы адресат не приклеился к последнему говорившему. 4) «Граф, погавкай.» — graf_voice (GRAF_VOICE + «погавк»): отвечает только Вера, пул graf/voice.",
+ "steps": [
+  {"id": "who_v_kanale", "summon": "boroda", "q": true,
+   "text": "Кто в канале?",
+   "expect_rel": ["reactions/intent/who", "reactions/world/rollcall", "reactions/player/greet"]},
+  {"id": "police_kamer", "wait_s": 30, "q": false,
+   "text": "Да понатыкано камер на каждом километре.",
+   "expect_rel": "reactions/player/ack",
+   "forbid_rel": "reactions/player/not_heard"},
+  {"id": "where_speshish", "wait_s": 30, "q": true,
+   "text": "А ты куда спешишь?",
+   "expect_rel": ["reactions/lane/", "reactions/intent/route", "reactions/intent/where"]},
+  {"id": "graf_voice_pogavkaj", "summon": "vera",
+   "text": "Граф, погавкай.",
+   "expect_rel": "reactions/graf/voice"}
+ ]
+}

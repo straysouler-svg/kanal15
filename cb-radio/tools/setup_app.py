@@ -53,6 +53,39 @@ def slog(msg):
         pass
 
 
+def _merge_build_config(dst_cfg_path, new_cfg_bytes):
+    """04.12: установка поверх существующей сборки. Живой config.json игрока (ptt, mic, volume, device,
+    actors_off и прочие настройки) НЕ трогаем — из config.json новой сборки переносим только "build"
+    и "update" (update — целиком; build, которого нет в новой сборке, снимаем — чистый откат на нейтраль).
+    True — конфиг обновлён; False — файла нет, он битый (НЕ перезаписываем) или байты сборки не читаются."""
+    dst_cfg_path = Path(dst_cfg_path)
+    if not dst_cfg_path.exists():
+        return False
+    try:
+        cfg = json.loads(dst_cfg_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        slog(f"config.json не читается ({e!r}) — build/update новой сборки не перенесены, файл не тронут")
+        return False
+    try:
+        new_cfg = json.loads(new_cfg_bytes.decode("utf-8-sig"))
+    except (AttributeError, ValueError) as e:           # None/не байты/битый JSON — тоже без перезаписи
+        slog(f"config.json новой сборки не читается ({e!r}) — build/update не перенесены")
+        return False
+    if not isinstance(cfg, dict) or not isinstance(new_cfg, dict):
+        slog("config.json: верхний уровень не объект — build/update не перенесены, файл не тронут")
+        return False
+    if "build" in new_cfg:
+        cfg["build"] = new_cfg["build"]
+    else:
+        cfg.pop("build", None)                          # откат на сборку без "build": старое значение не воскресает
+    if "update" in new_cfg:
+        cfg["update"] = new_cfg["update"]
+    dst_cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=4), encoding="utf-8")
+    slog(f"config.json: из новой сборки перенесены build={cfg.get('build')!r} и "
+         f"update.channel={(cfg.get('update') or {}).get('channel')!r}; настройки игрока сохранены")
+    return True
+
+
 def game_found():
     """(folders with the game, has the player's profile folder). Never raises."""
     try:
@@ -376,15 +409,22 @@ class Wizard:
                 shutil.rmtree(dst / stale, ignore_errors=True)   # overwrite what we install now
             (dst / "update" / "applied.json").unlink(missing_ok=True)
             dst.mkdir(parents=True, exist_ok=True)
+            # 04.12: был ли СВОЙ config.json до установки (резерв keep восстанавливаем, только если его не было)
+            had_own_cfg = (dst / "config.json").exists()
             slog(f"архив: {PAYLOAD}")
             with zipfile.ZipFile(PAYLOAD) as z:
                 items = [i for i in z.infolist() if not i.is_dir()]
                 self.files = [i.filename for i in items]
                 total, done = sum(i.file_size for i in items) or 1, 0
                 last_ui = 0.0
+                new_cfg_bytes = None                     # config.json из архива — источник свежих build/update
                 for i in items:
                     out = dst / i.filename
                     if out.name in KEEP and out.exists():
+                        if out.name == "config.json":
+                            # 04.12: живой конфиг игрока не затираем, но build/update — от новой сборки
+                            new_cfg_bytes = z.read(i)
+                            _merge_build_config(out, new_cfg_bytes)
                         done += i.file_size
                         continue
                     out.parent.mkdir(parents=True, exist_ok=True)
@@ -404,8 +444,14 @@ class Wizard:
             self.ui(lambda: (self.status.config(text="Создаю ярлыки…"), self.file_lab.config(text="")))
             keep = dst.parent / "CB-Radio-настройки" / "config.json"      # kept by the uninstaller last time
             # 29.11 (аудит B.15): резерв — ТОЛЬКО если своего config.json ещё нет (переустановка не затирает живой)
-            if keep.exists() and not (dst / "config.json").exists():
-                shutil.copy2(keep, dst / "config.json")
+            if keep.exists() and not had_own_cfg:
+                # 04.12: восстановленный из резерва конфиг тоже получает актуальные build/update ЭТОЙ сборки
+                # (свежий config.json из архива читаем ДО того, как keep его перезапишет)
+                cfg_now = dst / "config.json"
+                fresh_cfg_bytes = cfg_now.read_bytes() if cfg_now.exists() else new_cfg_bytes
+                shutil.copy2(keep, cfg_now)
+                if fresh_cfg_bytes is not None:
+                    _merge_build_config(cfg_now, fresh_cfg_bytes)
             exe = dst / "CB-Radio.exe"
             desc = "Канал 15 — мультиплеер для интровертов (рация для ETS2)"
             self.shortcuts = make_shortcuts([

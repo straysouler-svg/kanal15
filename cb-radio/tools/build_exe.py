@@ -113,7 +113,8 @@ def build_app(variant):
     shutil.copy2(BUILD / "dist" / "Uninstall.exe", app / "Uninstall.exe")
     shutil.copytree(whisper_model(), app / "models" / "whisper-small")
     who = {"kirill": "Обращения к игроку: Кирилл, Сиди-Посиди.",
-           "alive": "Обращения к игроку: Алексей, Лёха, «Пятьдесят пятый»."}.get(variant, "Водители обращаются к тебе без имени.")
+           "alive": "Обращения к игроку: Алексей, Лёха, «Пятьдесят пятый».",
+           "shturman": "Обращения к игроку: Сергей, Серёжа, Штурман."}.get(variant, "Водители обращаются к тебе без имени.")
     (app / "README.md").write_text(README.format(who=who, ver=VER["version"], date=VER["date"]), encoding="utf-8")
     shutil.copy2(CB / "version.json", app / "version.json")
     shutil.copy2(CB / "CHANGELOG.md", app / "CHANGELOG.md")
@@ -151,7 +152,7 @@ def build_setup(variant, payload):
         shutil.copy2(rel / "installer" / f, art / f)
     shutil.copy2(CB / "installer_art" / "side_banner.png", art / "side_banner.png")
     shutil.copy2(CB / "version.json", art / "version.json")
-    tag = {"kirill": "-Kirill", "alive": "-Alexey"}.get(variant, "")      # personal builds carry the owner's name
+    tag = {"kirill": "-Kirill", "alive": "-Alexey", "shturman": "-Shturman"}.get(variant, "")      # personal builds carry the owner's name
     name = f"Kanal15-Setup{tag}-v{VER['version']}"
     spec = BUILD / f"setup_{variant}.spec"
     spec.write_text(f'''
