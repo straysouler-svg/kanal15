@@ -106,6 +106,48 @@ class TestMicGate(unittest.TestCase):
         self.assertEqual(drain(ptt), ["down"])
         self.assertTrue(ptt._gate_down)
 
+    def test_feed_mic_block_quiet_room_hold_no_double_click(self):
+        """Регрессия 06.12: тихое удержание (rms 0.00009..0.00016 / peak 0.00040..0.00073) со старым
+        порогом quiet (rms < 0.0002 / peak < 0.001) проваливалось в quiet за 3 блока -> ложный "up",
+        а щелчок отпускания при поднятом гейте давал новый "down"+"up" — двойное срабатывание
+        звуков тангенты (вкл+выкл при нажатии и снова вкл+выкл при отпускании)."""
+        ptt = cb_radio.PTT(MIC_GATE_CFG)
+        self.assertEqual(ptt.backend, "mic_gate")
+        self.assertTrue(ptt.ok)
+        self.assertEqual(drain(ptt), [])
+
+        # покой (замер 06.12: rms ~1.5e-5 / peak 3.1e-5) — ни одного события
+        ptt.feed_mic_block(click_block(3.1e-5, base=1.5e-5), SR)
+        self.assertEqual(drain(ptt), [])
+        self.assertFalse(ptt._gate_down)
+
+        # щелчок нажатия (peak=0.47, замер 06.12: 0.101..0.474) -> "down"
+        ptt.feed_mic_block(click_block(0.47), SR)
+        self.assertEqual(drain(ptt), ["down"])
+        self.assertTrue(ptt._gate_down)
+
+        # 20 блоков (1 с) тихого удержания уровней замера 06.12 — НЕ отпускается, событий нет
+        for _ in range(20):
+            ptt.feed_mic_block(click_block(0.00040, base=0.00009), SR)
+        self.assertEqual(drain(ptt), [])           # никакого ложного "up"
+        self.assertTrue(ptt._gate_down)
+
+        # щелчок отпускания (peak=0.8) при опущенном гейте — БЕЗ повторного "down"
+        ptt.feed_mic_block(click_block(0.8), SR)
+        self.assertEqual(drain(ptt), [])
+        self.assertTrue(ptt._gate_down)
+
+        # 2 блока покоя (rms ~1.5e-5 / peak 6.1e-5) — дебаунс ещё не вышел
+        ptt.feed_mic_block(click_block(6.1e-5, base=1.5e-5), SR)
+        ptt.feed_mic_block(click_block(6.1e-5, base=1.5e-5), SR)
+        self.assertEqual(drain(ptt), [])
+        self.assertTrue(ptt._gate_down)
+
+        # 3-й блок покоя — "up"
+        ptt.feed_mic_block(click_block(6.1e-5, base=1.5e-5), SR)
+        self.assertEqual(drain(ptt), ["up"])
+        self.assertFalse(ptt._gate_down)
+
     def test_clean_mic_gate_audio(self):
         """Чистка записи mic_gate: DC/щелчки конденсатора и хвостовая тишина срезаются, речь цела."""
         click_n = int(0.08 * SR)                   # щелчок 80 мс

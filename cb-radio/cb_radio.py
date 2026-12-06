@@ -1018,10 +1018,14 @@ class PTT:
 
     def feed_mic_block(self, block, sr):
         """04.12 (USB-тангента mic_gate): блок микрофона из Ears._cb — кнопка в цепи микрофона, поэтому
-        нажатие/отпускание определяем по сигналу. Пороги по замерам 04.12 (VID_1B3F&PID_2008):
-        покой rms ~1e-5 / peak 3e-5..6e-5; удержание в тишине rms 0.0015..0.0019; речь rms 0.0098..0.0703;
-        щелчки нажатия/отпускания peak 0.54..0.91. Отпускание = 3 тихих блока подряд (~150 мс дебаунса):
-        в тишине удержания (rms ~0.0015) гейт НЕ отпускается, отпускает только провал в покой (~1e-5).
+        нажатие/отпускание определяем по сигналу. Замер 06.12 (Микрофон (Usb Audio Device), FamousAudio,
+        44100 Гц): покой rms ~1.5e-5 / peak 3.1e-5..6e-5; удержание кнопки в тишине rms 0.00009..0.00016 /
+        peak 0.00040..0.00073; щелчок нажатия peak 0.101..0.474, отпускания 0.54..0.91 (04.12).
+        Порог покоя quiet = (rms < 0.000045) and (peak < 0.00015): >=2.5x запас над покоем и >=2x под
+        тихим удержанием. Со старым (rms < 0.0002 / peak < 0.001) тихое удержание проваливалось в quiet
+        за 3 блока (~150 мс) — ложный "up", а щелчок отпускания при уже поднятом гейте давал новый
+        "down"+"up" (двойное срабатывание звуков тангенты 06.12). Отпускание = 3 тихих блока подряд
+        (~150 мс дебаунса): в тишине удержания гейт НЕ отпускается, отпускает только провал в покой.
         Из аудио-потока сюда приходят только пороги и очередь — sd.play/PLAYER трогает poll(), как и
         заявки pynput (аудит A.7)."""
         if self.backend != "mic_gate" or block is None or len(block) == 0:
@@ -1029,7 +1033,7 @@ class PTT:
         rms = float(np.sqrt(np.mean(block * block)))
         peak = float(np.max(np.abs(block)))
         active = (rms >= 0.0004) or (peak >= 0.003)
-        quiet = (rms < 0.0002) and (peak < 0.001)
+        quiet = (rms < 0.000045) and (peak < 0.00015)
         if not self._gate_down:
             if active:
                 self._gate_down = True
@@ -2740,6 +2744,7 @@ class Operator:
         self.multi = False           # в реплике несколько вопросов — после ответа играем отбивку «по одному»
         self.viewer_text = None      # 04.12: текст подкола зрителя для выбора отбивки troll (answer читает и обнуляет)
         self.chat_intro_actor = None # 04.12: чей ответ из чата открыть подводкой viewer/intro (answer_op читает и обнуляет)
+        self.chat_intro_kind = "intro" # 06.12 (стрим #24): пул подводки — intro (обычный интент) или reply (заглушка dunno/ack/…)
         self._hooked = set()         # hooks_pilot: зацепка — не чаще одной на актёра за сессию (ревью 15.11)
         self._paused = None          # 27.11 (стрим #18): нажатие на паузе — (job, monotonic) до конца STT
     REPEAT_MAX = 2
@@ -4726,15 +4731,31 @@ def _greet_recent(actor):
     return (time.monotonic() - getattr(PLAYER, "spoke_at", {}).get(actor, -1e9)) < _air_recent_s()
 
 
+STREAMBOT_USED = set()    # 06.12 (разбор стрима #24): wav streambot/ru, звучавшие за сессию
+STREAMBOT_LAST = [None]   # последняя wav цикла — после сброса её не повторяем первой (стык цикла)
+
+
 def _streambot_line():
     """22.11: проезжий x_ru (пул streambot/ru) реагирует на зрителей стрима — по аналогии
-    со stream_banter, но голосом проезжего. Пул пуст/не вышло -> False (тик перепланируется)."""
+    со stream_banter, но голосом проезжего. Пул пуст/не вышло -> False (тик перепланируется).
+    06.12 (разбор стрима #24): сессионный безповторный цикл по пулу (как BUH_USED/BUH_LAST 01.12) —
+    пока не прозвучит весь пул, дублей нет; пул иссяк — сброс цикла, и последняя wav цикла
+    первой в новом не звучит (стык без дубля). Сброс цикла — только после удачного
+    воспроизведения: сорвалось (ptt/error) — история не стёрта, тик повторит (06.12, ревью)."""
     pool = reaction_pool("streambot", "ru")
     if not pool:
         return False
-    pick = random.choice(fresh_first(pool))
+    unused = [x for x in pool if str(x[1]) not in STREAMBOT_USED]
+    reset = not unused
+    if reset:
+        unused = [x for x in pool if str(x[1]) != STREAMBOT_LAST[0]] or pool
+    pick = random.choice(fresh_first(unused))
     heard(pick[1])
     if PLAYER.file(pick[1]) == "ok":
+        if reset:
+            STREAMBOT_USED.clear()
+        STREAMBOT_USED.add(str(pick[1]))
+        STREAMBOT_LAST[0] = str(pick[1])
         log("режим стрима: проезжий комментирует зрителей (streambot/ru)")
         return True
     return False
@@ -5986,17 +6007,35 @@ def main(argv):
         (решение пользователя 12.11: дружба гостю на этапе 1 не пишется).
         04.12 (разбор стрима #23): ответ зрителю чата на обычный интент открывается короткой
         подводкой «отвечаю чату» (reactions.viewer.intro, chat_intro_actor ставит
-        stream_chat_reply_pilot); обёртка GUEST_QUIET накрывает и подводку, и сам ответ."""
+        stream_chat_reply_pilot); обёртка GUEST_QUIET накрывает и подводку, и сам ответ.
+        06.12 (разбор стрима #24): chat_intro_kind выбирает пул подводки (intro/reply); buh —
+        вне трассы, world.inside/deck.offline для него не проверяем (как answer(), viewer/buh)."""
         def _run():
             intro_who = getattr(op, "chat_intro_actor", None)
-            if intro_who:
-                op.chat_intro_actor = None
+            intro_kind = getattr(op, "chat_intro_kind", "intro") or "intro"
+            op.chat_intro_actor = None               # прочитали — сразу обнулили, чтобы подводка
+            op.chat_intro_kind = "intro"             # не уехала в следующий ответ
+            if intro_who == "buh":
+                pool = [x for x in reaction_pool("viewer", intro_kind) if x[0] == "buh"]
+                if pool:
+                    pick = random.choice(fresh_first(pool))
+                    res = PLAYER.file(pick[1], "buh")
+                    if res == "ok":
+                        heard(pick[1])
+                        log(f"ответ: viewer/{intro_kind} (buh)")
+                        if not PLAYER.idle(0.35):
+                            op.pending = None      # эфир ушёл из-под ответа — не догоняем
+                            return
+                    else:
+                        op.pending = None          # подводка не сыграла (ptt/ошибка) — ответ сгорает
+                        return
+            elif intro_who:
                 if world and intro_who in world.inside and not deck.offline(intro_who):
-                    pick = line_of("viewer", "intro", intro_who)
+                    pick = line_of("viewer", intro_kind, intro_who)
                     if pick:
                         res = PLAYER.file(pick[1], intro_who)
                         if res == "ok":
-                            log(f"ответ: viewer/intro ({intro_who})")
+                            log(f"ответ: viewer/{intro_kind} ({intro_who})")
                             if not PLAYER.idle(0.35):
                                 op.pending = None      # эфир ушёл из-под ответа — не догоняем
                                 return
@@ -6111,13 +6150,16 @@ def main(argv):
                 if STREAM_ON[0] and now >= nxt["chat"] and (
                         cfg.get("stream_viewers_pilot") or cfg.get("stream_chat_reply_pilot")):
                     reply = bool(cfg.get("stream_chat_reply_pilot"))
-                    # под ответы зрителям — чаще (20 с), но не чаще, чем просит сам API
-                    nxt["chat"] = now + (max(streampeek.CHAT_REPLY_POLL_EVERY_S,
-                                             streampeek.last_chat_poll_min_s())
-                                         if reply else streampeek.CHAT_POLL_EVERY_S)
                     kind = streampeek.chat_tick(
                         now=now, log=log,
                         on_messages=(lambda ms: [chat_q.put(m) for m in ms]) if reply else None)
+                    # под ответы зрителям — чаще, но не чаще, чем просит сам API; 06.12 (разбор
+                    # стрима #24): backoff ЭТОГО вызова chat_tick (liveChatEnded/нет эфира:
+                    # 20->40->80->120 с) применяется к nxt["chat"] сразу, успех сбрасывает его в 0.0
+                    base_iv = (max(streampeek.CHAT_REPLY_POLL_EVERY_S,
+                                   streampeek.last_chat_poll_min_s())
+                               if reply else streampeek.CHAT_POLL_EVERY_S)
+                    nxt["chat"] = now + max(base_iv, streampeek.last_chat_backoff_s())
                     if kind and cfg.get("stream_viewers_pilot"):
                         net_q.put((f"chat__{kind}", 5, 15))
                 # 19.11 (stream_donate_pitch_pilot): решения в модуле, здесь только постановка голосового
@@ -7085,6 +7127,8 @@ def main(argv):
                             op.pending = (now + random.uniform(1.6, 2.0), "viewer",
                                           cev["viewer_kind"], cev["who"], cev["who"])
                             op.viewer_text = cev["text"]
+                            op.chat_intro_actor = None       # 06.12: старая подводка чата не прилипает
+                            op.chat_intro_kind = "intro"
                         else:
                             op.viewer_text = None            # не troll — старый текст подкола не тащим
                             ov_saved, OVERLAY = OVERLAY, None    # сырой текст зрителя — не в оверлей
@@ -7098,22 +7142,40 @@ def main(argv):
                             if op.pending and op.pending[1] == "intent" \
                                     and op.pending[2] in ("stream", "stream_on", "stream_off", "hush"):
                                 op.pending = None
-                            # 02.12 (пул reactions.viewer): вместо заглушки dunno/not_heard/ack/greet
-                            # (или тишины) — озвученный ответ зрителю, если пул знает этого актёра
-                            if (op.pending is None or (op.pending[1], op.pending[2]) in
-                                    (("player", "dunno"), ("player", "not_heard"),
-                                     ("player", "ack"), ("player", "greet"))) \
-                                    and any(x[0] == cev["who"]
-                                            for x in reaction_pool("viewer", "reply")):
-                                t_pend = op.pending[0] if op.pending else (now + random.uniform(1.6, 2.0))
-                                op.pending = (t_pend, "viewer", "reply", cev["who"], cev["who"])
+                            # 02.12 (пул reactions.viewer): озвученный ответ зрителю, если пул знает
+                            # этого актёра. 06.12 (разбор стрима #24): живой pending (заглушка
+                            # dunno/not_heard/ack/greet) НЕ затираем — viewer/reply едет подводкой
+                            # (chat_intro_kind="reply", играет answer_op), реальный ответ — следом.
+                            has_reply = any(x[0] == cev["who"]
+                                            for x in reaction_pool("viewer", "reply"))
+                            if op.pending is None:
+                                if has_reply:                # тишина -> сам reply и есть ответ
+                                    op.pending = (now + random.uniform(1.6, 2.0), "viewer", "reply",
+                                                  cev["who"], cev["who"])
+                                    op.chat_intro_actor = None
+                                    op.chat_intro_kind = "intro"
+                            elif (op.pending[1], op.pending[2]) in (
+                                    ("player", "dunno"), ("player", "not_heard"),
+                                    ("player", "ack"), ("player", "greet")):
+                                if cev["who"] == "buh" and op.pending[2] in ("not_heard", "ack"):
+                                    # 06.12: у buh нет player/not_heard и player/ack — есть dunno/greet
+                                    op.pending = (op.pending[0], "player", "dunno",
+                                                  op.pending[3], op.pending[4])
+                                if has_reply:
+                                    op.chat_intro_actor = cev["who"]
+                                    op.chat_intro_kind = "reply"
+                                else:
+                                    op.chat_intro_actor = None
+                                    op.chat_intro_kind = "intro"
+                            else:
+                                # 04.12 (разбор стрима #23): обычный интент из чата (where/family/song/
+                                # how_are_you/horn/joke...) открываем подводкой «отвечаю чату»
+                                # (viewer/intro в answer_op); для viewer-пулов и не-actor — без подводки
+                                op.chat_intro_actor = cev["who"] if (cev["kind"] == "actor"
+                                                                     and op.pending[1] != "viewer") else None
+                                op.chat_intro_kind = "intro"
                         if op.pending:
                             op.guest_pending = True          # ответ зрителю: дружба/настроение не пишутся
-                            # 04.12 (разбор стрима #23): обычный интент из чата (where/family/song/
-                            # how_are_you/horn/joke...) открываем подводкой «отвечаю чату»
-                            # (viewer/intro в answer_op); для viewer-пулов и не-actor — без подводки
-                            op.chat_intro_actor = cev["who"] if (cev["kind"] == "actor"
-                                                                 and op.pending[1] != "viewer") else None
                             if cev["kind"] == "actor":
                                 target_label = (ACTORS.get(cev["who"]) or {}).get(
                                     "name", cev["who"]).split(" (")[0]

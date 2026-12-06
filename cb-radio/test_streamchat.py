@@ -2,7 +2,9 @@
 """Мок-тесты пилота «Чат отвечает трассе» (stream_chat_reply_pilot) — без сети и звука:
 parse_irc_line, _irc_command (RECONNECT), streampeek.chat_tick(on_messages=...), ChatRouter
 (позывные/команды/кулдауны/«заметка»/hush/адресат buh/логи принято-протухло-неизвестная),
-safe_author, ads.trigger_now, интервал CHAT_REPLY_POLL_EVERY_S.
+safe_author, ads.trigger_now, интервал CHAT_REPLY_POLL_EVERY_S; 06.12 (разбор стрима #24):
+интенты (менты/здоровье/Бух после add_secrets), backoff опроса чата 20->40->80->120,
+viewer/reply как подводка (pending не затирается, buh not_heard/ack -> dunno).
 Состояние — временные файлы, живое не трогаем.
 
   py -3 -m pyflakes cb-radio/streamchat.py cb-radio/test_streamchat.py
@@ -479,6 +481,243 @@ def test_router_stream23_fixes():
           "«!Студент, куда едешь?», неизвестная «!баланс»: OK")
 
 
+# ---------------------------------------------------------------- intents.py: фиксы стрима #24 (06.12)
+def test_intents_stream24_fixes():
+    u = intents.understand
+    # 06.12 (ревью): add_secrets мутирует глобальные таблицы intents — сохраняем и восстанавливаем
+    # в finally, чтобы тест не загрязнял соседние
+    saved_intents = intents.INTENTS[:]
+    saved_istem = intents._INTENT_STEMS
+    saved_nstem = intents._NAME_STEMS
+    try:
+        # фикс обязан держаться ПОСЛЕ add_secrets (в бою секреты добавляются всегда): стем «мент »
+        # (police) с хвостовым пробелом не должен маскироваться под имя ment — иначе предупреждение
+        # о полиции терялось (уходило в bye/game_world/None)
+        intents.add_secrets([["secret_probe24", ["проба заслона"]]])
+        assert u("Проехал ментов, будьте осторожны.")[0] == "police", u("Проехал ментов, будьте осторожны.")
+        assert u("Э-э, менты вот под мостом, будьте осторожны, не превышайте.")[0] == "police"
+        # «как <вставные слова> здоровье» — health (regex), а не how_are_you по стему «как твоё»
+        assert u("Борода, как твоё там здоровье?") == ("health", "boroda")
+        # «Бух» — обращение к бухгалтерии целым словом; «буханка»/«люди» — НЕ обращение
+        assert intents.addressee("Бух, когда корпоратив?") == "buh"
+        assert u("Бух, когда корпоратив?")[1] == "buh"
+        assert intents.addressee("Буханка хлеба на стоянке") is None
+        assert intents.addressee("Люди на трассе") is None
+    finally:
+        intents.INTENTS[:] = saved_intents
+        intents._INTENT_STEMS = saved_istem
+        intents._NAME_STEMS = saved_nstem
+    print("16) intents стрим #24 (после add_secrets): менты/ментов->police, «как твоё там здоровье?»"
+          "->health/boroda, «Бух»->buh, «буханка»/«люди» — не адресат: OK")
+
+
+# ---------------------------------------------------------------- backoff опроса чата (06.12, стрим #24)
+class YtBackoffMock:
+    """fetch для сценария backoff: mode 'no_air' — liveBroadcasts пуст (эфира нет);
+    'live' — эфир есть (liveBroadcasts -> videos -> liveChat/messages из очереди страниц)."""
+
+    def __init__(self):
+        self.mode = "no_air"
+        self.msg_pages = []
+
+    def __call__(self, endpoint, params):
+        if endpoint == "liveBroadcasts":
+            return {"items": []} if self.mode == "no_air" else {"items": [{"id": "vid1"}]}
+        if endpoint == "videos":
+            return {"items": [{"liveStreamingDetails": {"activeLiveChatId": "chat123"}}]}
+        if endpoint == "liveChat/messages":
+            page = self.msg_pages.pop(0)
+            if isinstance(page, Exception):
+                raise page
+            return page
+        raise AssertionError(endpoint)
+
+
+def _err403():
+    return urllib.error.HTTPError("http://x", 403, "Forbidden", {},
+                                  io.BytesIO(b'{"error":{"errors":[{"reason":"liveChatEnded"}]}}'))
+
+
+def test_chat_backoff_stream24(tmp):
+    logs = []
+    st_f = Path(tmp) / "viewers_state.json"
+    saved_state_f = streampeek.STATE_F        # 06.12 (ревью): глобал восстанавливаем в finally
+    streampeek.STATE_F = st_f
+    try:
+        streampeek.session_start({"seed": 1}, now=0.0)
+        streampeek._chat_backoff_reset()          # модульный глобал — изоляция от соседних тестов
+        mock = YtBackoffMock()
+        assert streampeek.last_chat_backoff_s() == 0.0
+        # эфира нет (пустой liveBroadcasts): backoff растёт 20 -> 40 -> 80 -> 120, потолок 120
+        for want in (20.0, 40.0, 80.0, 120.0, 120.0):
+            assert streampeek.chat_tick(now=1000.0, log=logs.append, state_f=st_f, fetch=mock) is None
+            assert streampeek.last_chat_backoff_s() == want, (want, streampeek.last_chat_backoff_s())
+        # эфир появился: chat_id получен (backoff НЕ сброшен — только liveChat/messages сбрасывает),
+        # успешный ответ — 0.0
+        mock.mode = "live"
+        mock.msg_pages = [{"items": [_msg(1, "привет")], "nextPageToken": "tok1"}]
+        streampeek.chat_tick(now=1100.0, log=logs.append, state_f=st_f, fetch=mock,
+                             on_messages=lambda ms: None)
+        assert streampeek.last_chat_backoff_s() == 0.0
+        # liveChatEnded (HTTP 403) при ЖИВОМ эфире (ревью 06.12): liveBroadcasts/videos каждый тик
+        # отдают chat_id, но liveChat/messages снова 403 — backoff обязан РАСТИ 20 -> 40 -> 80 -> 120,
+        # а не сбрасываться при переполучении chat_id (иначе застревал бы на 20 с)
+        for want in (20.0, 40.0, 80.0, 120.0):
+            mock.msg_pages = [_err403()]
+            streampeek.chat_tick(now=1200.0, log=logs.append, state_f=st_f, fetch=mock,
+                                 on_messages=lambda ms: None)
+            assert streampeek.last_chat_backoff_s() == want, (want, streampeek.last_chat_backoff_s())
+            assert streampeek.load_state()["chat_id"] is None   # следующий тик переполучает id
+        # чат ожил: успешный ответ liveChat/messages сбрасывает backoff в 0.0
+        mock.msg_pages = [{"items": [], "nextPageToken": "tok2"}]
+        streampeek.chat_tick(now=1300.0, log=logs.append, state_f=st_f, fetch=mock,
+                             on_messages=lambda ms: None)
+        assert streampeek.last_chat_backoff_s() == 0.0
+        # liveChatEnded, затем эфир кончился: кэш chat_id сброшен, рост продолжается от текущего
+        mock.msg_pages = [_err403()]
+        streampeek.chat_tick(now=1400.0, log=logs.append, state_f=st_f, fetch=mock,
+                             on_messages=lambda ms: None)
+        assert streampeek.last_chat_backoff_s() == 20.0
+        mock.mode = "no_air"
+        for want in (40.0, 80.0):
+            streampeek.chat_tick(now=1500.0, log=logs.append, state_f=st_f, fetch=mock)
+            assert streampeek.last_chat_backoff_s() == want, (want, streampeek.last_chat_backoff_s())
+        # эфир вернулся: успех снова сбрасывает backoff в 0.0
+        mock.mode = "live"
+        mock.msg_pages = [{"items": [], "nextPageToken": "tok3"}]
+        streampeek.chat_tick(now=1600.0, log=logs.append, state_f=st_f, fetch=mock,
+                             on_messages=lambda ms: None)
+        assert streampeek.last_chat_backoff_s() == 0.0
+    finally:
+        streampeek.STATE_F = saved_state_f        # не оставляем глобалы соседним тестам
+        streampeek._chat_backoff_reset()
+    print("17) chat_tick backoff (стрим #24): нет эфира/повторный liveChatEnded при живом эфире"
+          " 20->40->80->120 (без сброса на переполучении chat_id), успех liveChat/messages -> 0.0: OK")
+
+
+# ------------------------------------------- viewer/reply — подводка, а не замена ответа (06.12, стрим #24)
+def _reply_intro_decide(pending, who, cev_kind, has_reply, now=1000.0):
+    """Зеркало ветки stream_chat_reply_pilot в cb_radio.main (06.12): (pending, chat_intro_actor,
+    chat_intro_kind) после разбора события чата. Держать синхронно с cb_radio.py!"""
+    intro_actor, intro_kind = None, "intro"
+    if pending is None:
+        if has_reply:                            # тишина -> сам reply и есть ответ
+            pending = (now + 1.8, "viewer", "reply", who, who)
+    elif (pending[1], pending[2]) in (("player", "dunno"), ("player", "not_heard"),
+                                      ("player", "ack"), ("player", "greet")):
+        if who == "buh" and pending[2] in ("not_heard", "ack"):
+            pending = (pending[0], "player", "dunno", pending[3], pending[4])
+        if has_reply:                            # pending НЕ затираем — reply едет подводкой
+            intro_actor, intro_kind = who, "reply"
+    else:
+        intro_actor = who if (cev_kind == "actor" and pending[1] != "viewer") else None
+    return pending, intro_actor, intro_kind
+
+
+def test_viewer_reply_intro_logic():
+    now = 1000.0
+    dunno = (now + 1.0, "player", "dunno", None, "mihalych")
+    # тишина + есть reply -> reply и есть весь ответ, подводки нет
+    p, ia, ik = _reply_intro_decide(None, "mihalych", "actor", True)
+    assert p[1:] == ("viewer", "reply", "mihalych", "mihalych") and (ia, ik) == (None, "intro"), (p, ia, ik)
+    # тишина + reply нет -> тишина
+    p, ia, ik = _reply_intro_decide(None, "mihalych", "actor", False)
+    assert p is None and (ia, ik) == (None, "intro"), (p, ia, ik)
+    # заглушка dunno + есть reply -> pending СОХРАНЁН (регрессия стрима #24), reply — подводка
+    p, ia, ik = _reply_intro_decide(dunno, "mihalych", "actor", True)
+    assert p == dunno and (ia, ik) == ("mihalych", "reply"), (p, ia, ik)
+    # заглушка без reply -> подводки нет, заглушка играет как раньше
+    p, ia, ik = _reply_intro_decide(dunno, "mihalych", "actor", False)
+    assert p == dunno and (ia, ik) == (None, "intro"), (p, ia, ik)
+    # buh + not_heard/ack -> dunno (у бухгалтерии нет player/not_heard и player/ack), reply — подводкой
+    for stub in ("not_heard", "ack"):
+        p, ia, ik = _reply_intro_decide((now, "player", stub, None, "buh"), "buh", "buh", True)
+        assert p[1:3] == ("player", "dunno") and (ia, ik) == ("buh", "reply"), (stub, p, ia, ik)
+    # у buh dunno/greet — свои реплики, не трогаем
+    p, ia, ik = _reply_intro_decide((now, "player", "greet", None, "buh"), "buh", "buh", True)
+    assert p[2] == "greet" and (ia, ik) == ("buh", "reply"), (p, ia, ik)
+    # обычный интент: actor -> подводка intro; buh (не actor) -> без подводки
+    p, ia, ik = _reply_intro_decide((now, "intent", "where", None, "mihalych"), "mihalych", "actor", True)
+    assert p[1] == "intent" and (ia, ik) == ("mihalych", "intro"), (p, ia, ik)
+    p, ia, ik = _reply_intro_decide((now, "intent", "how_are_you", None, "buh"), "buh", "buh", True)
+    assert (ia, ik) == (None, "intro"), (p, ia, ik)
+    print("18) viewer/reply (стрим #24): pending не затирается, reply-подводка, buh not_heard/ack->dunno: OK")
+
+
+class _FakeOp:
+    """Минимальный op для зеркала answer_op: pending + подводка + факт ответа."""
+
+    def __init__(self, intro_who, intro_kind, pending):
+        self.chat_intro_actor = intro_who
+        self.chat_intro_kind = intro_kind
+        self.pending = pending
+        self.answered = False
+
+    def answer(self):
+        self.answered = True
+        self.pending = None
+
+
+def _answer_run_mirror(op, inside, offline_actors, has_line, play_res, idle_ok=True):
+    """Зеркало answer_op._run (cb_radio, 06.12) -> список сыгранных подводок [(kind, actor)].
+    has_line(kind, actor) — есть ли реплика в пуле; play_res — результат PLAYER.file."""
+    played = []
+    intro_who = getattr(op, "chat_intro_actor", None)
+    intro_kind = getattr(op, "chat_intro_kind", "intro") or "intro"
+    op.chat_intro_actor = None                   # прочитали — сразу обнулили
+    op.chat_intro_kind = "intro"
+    if intro_who == "buh":                       # buh вне трассы: inside/offline НЕ проверяем
+        if has_line(intro_kind, "buh"):
+            played.append((intro_kind, "buh"))
+            if play_res != "ok" or not idle_ok:
+                op.pending = None
+                return played
+    elif intro_who:
+        if intro_who in inside and intro_who not in offline_actors:
+            if has_line(intro_kind, intro_who):
+                played.append((intro_kind, intro_who))
+                if play_res != "ok" or not idle_ok:
+                    op.pending = None
+                    return played
+    op.answer()
+    return played
+
+
+def test_answer_intro_buh_offroad():
+    pend = (1000.0, "player", "dunno", None, "buh")
+    # buh вне world.inside — подводка reply всё равно играет, ответ (pending) сохраняется
+    op = _FakeOp("buh", "reply", pend)
+    played = _answer_run_mirror(op, inside=set(), offline_actors=set(),
+                                has_line=lambda k, a: True, play_res="ok")
+    assert played == [("reply", "buh")], played
+    assert op.answered is True and op.pending is None, (op.answered, op.pending)
+    assert op.chat_intro_actor is None and op.chat_intro_kind == "intro"   # обнулено после чтения
+    # эфир ушёл из-под подводки (idle False) — ответ сгорает, op.answer() не зовётся
+    op = _FakeOp("buh", "reply", pend)
+    _answer_run_mirror(op, set(), set(), lambda k, a: True, "ok", idle_ok=False)
+    assert op.answered is False and op.pending is None, (op.answered, op.pending)
+    # подводка не сыграла (ptt/ошибка) — ответ сгорает
+    op = _FakeOp("buh", "reply", pend)
+    _answer_run_mirror(op, set(), set(), lambda k, a: True, "ptt")
+    assert op.answered is False and op.pending is None, (op.answered, op.pending)
+    # пул buh пуст — подводки нет, ответ играет как обычно
+    op = _FakeOp("buh", "reply", pend)
+    played = _answer_run_mirror(op, set(), set(), lambda k, a: False, "ok")
+    assert played == [] and op.answered is True, (played, op.answered)
+    # обычный актёр: в трассе — подводка reply играет; вне трассы/офлайн — нет, ответ играет
+    op = _FakeOp("mihalych", "reply", pend)
+    played = _answer_run_mirror(op, {"mihalych"}, set(), lambda k, a: True, "ok")
+    assert played == [("reply", "mihalych")] and op.answered is True, (played, op.answered)
+    op = _FakeOp("mihalych", "reply", pend)
+    played = _answer_run_mirror(op, set(), set(), lambda k, a: True, "ok")
+    assert played == [] and op.answered is True, (played, op.answered)
+    op = _FakeOp("mihalych", "intro", pend)
+    played = _answer_run_mirror(op, {"mihalych"}, {"mihalych"}, lambda k, a: True, "ok")
+    assert played == [] and op.answered is True, (played, op.answered)
+    print("19) answer_op (стрим #24): buh-подводка без world.inside, сгорание по idle/ptt,"
+          " обнуление intro, актёр inside/offline: OK")
+
+
 def main():
     test_parse_irc_line()
     test_safe_author()
@@ -497,7 +736,14 @@ def main():
     test_intents_exam100_fixes()
     test_router_logging_and_poll_interval()
     test_router_stream23_fixes()
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ: 15/15")
+    # 06.12 (разбор стрима #24): интенты и backoff чата — мутируемые глобалы (intents/streampeek)
+    # сохраняются и восстанавливаются в try/finally самих тестов; без сети и звука
+    test_intents_stream24_fixes()
+    with tempfile.TemporaryDirectory() as td:
+        test_chat_backoff_stream24(td)
+    test_viewer_reply_intro_logic()
+    test_answer_intro_buh_offroad()
+    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ: 19/19")
 
 
 if __name__ == "__main__":

@@ -146,6 +146,29 @@ def last_chat_poll_min_s(state_f=None):
         return 0.0
 
 
+_CHAT_BACKOFF_S = 0.0   # 06.12 (разбор стрима #24): пауза опроса чата после liveChatEnded/нет эфира
+
+
+def last_chat_backoff_s():
+    """06.12 (разбор стрима #24): текущий backoff опроса чата, настоящие секунды; 0.0 — сбоев не было.
+    cb_radio добавляет его в интервал между chat_tick (и под ответы зрителям, и без)."""
+    return _CHAT_BACKOFF_S
+
+
+def _chat_backoff_bump():
+    """Нарастить backoff опроса чата: 20 -> 40 -> 80 -> 120 (потолок 120 настоящих секунд)."""
+    global _CHAT_BACKOFF_S
+    _CHAT_BACKOFF_S = min(120.0, 20.0 if _CHAT_BACKOFF_S <= 0.0 else _CHAT_BACKOFF_S * 2.0)
+
+
+def _chat_backoff_reset():
+    """Успешный ответ liveChat/messages — backoff сброшен. На ошибке и при получении chat_id
+    НЕ звать: переиспользуемая трансляция отдаёт старый chat_id, и 403 liveChatEnded повторится —
+    backoff обязан расти, а не застревать на 20 с (06.12, ревью)."""
+    global _CHAT_BACKOFF_S
+    _CHAT_BACKOFF_S = 0.0
+
+
 def session_start(st=None, now=None):
     """Новая сессия стрима (cb_radio зовёт на фронте включения режима): обнуляем сессионные
     поля, зерно — свежее (случайность с зерном, правило 8). Возвращает состояние.
@@ -379,7 +402,11 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None, on_messages=N
     30.11 (стрим #20): эндпоинт — liveChat/messages (слитный liveChatMessages давал HTML 404).
     02.12 (stream_chat_reply_pilot): part += authorDetails, пагинация pageToken, минимальный
     интервал из pollingIntervalMillis; on_messages(list[dict]) — свежие текстовые сообщения
-    для chat_q (первая порция сессии — история до старта — пропускается, chat_primed)."""
+    для chat_q (первая порция сессии — история до старта — пропускается, chat_primed).
+    06.12 (разбор стрима #24): после liveChatEnded (HTTP 403) или при отсутствии активного эфира
+    модульный backoff _CHAT_BACKOFF_S растёт 20 -> 40 -> 80 -> 120 (last_chat_backoff_s — в интервал
+    опроса cb_radio); сброс в 0.0 — ТОЛЬКО на успешном ответе liveChat/messages (ошибка и
+    переполучение chat_id — НЕ сброс: у переиспользуемой трансляции id старый, 403 повторится)."""
     global STATE_F
     if state_f is not None:
         STATE_F = state_f
@@ -394,6 +421,7 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None, on_messages=N
         vid = items[0].get("id") if items else None
         if not vid:
             log("чат: активного эфира нет — liveChatId не получен")
+            _chat_backoff_bump()             # 06.12: эфир не идёт — опрос реже (20->40->80->120)
             save_state(st)
             return None
         det = _api_get("videos", {"part": "liveStreamingDetails", "id": vid}, log, fetch)
@@ -406,8 +434,12 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None, on_messages=N
             st["chat_id"] = items[0].get("snippet", {}).get("liveChatId") if items else None
         if not st["chat_id"]:
             log("чат: активного эфира нет — liveChatId не получен")
+            _chat_backoff_bump()             # 06.12: chat_id не получен — опрос реже
             save_state(st)
             return None
+        # 06.12 (ревью): backoff при получении chat_id НЕ сбрасываем — переиспользуемая трансляция
+        # отдаёт старый id, и liveChat/messages ниже снова вернёт 403 liveChatEnded; сброс — только
+        # на успешном ответе liveChat/messages, иначе backoff застревал бы на 20 с
         log("чат: liveChatId получен (кэш на сессию)")
     params = {"part": "snippet,authorDetails", "maxResults": 200, "liveChatId": st["chat_id"]}
     if st.get("chat_page_token") is not None:      # 02.12: листаем только новые страницы чата
@@ -426,6 +458,8 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None, on_messages=N
             reason = None
         log(f"чат: liveChat/messages HTTP {e.code} ({reason or 'reason не разобран'}) "
             f"тело[:300]={raw[:300]!r} — кэш liveChatId сброшен, следующий тик переполучит id")
+        if e.code == 403:
+            _chat_backoff_bump()             # 06.12: liveChatEnded — чат завершён, опрос реже
         st["chat_id"] = None
         st["chat_page_token"] = None               # 02.12: вместе с id протухли токен и прайминг
         st["chat_primed"] = False
@@ -434,6 +468,7 @@ def chat_tick(now=None, log=log_default, state_f=None, fetch=None, on_messages=N
     if data is None:
         save_state(st)
         return None
+    _chat_backoff_reset()                    # 06.12: ответ liveChat/messages получен — backoff сброшен
     # 02.12: пагинация и адаптивный интервал от самого API (не чаще, чем просит YouTube)
     st["chat_page_token"] = data.get("nextPageToken") or st.get("chat_page_token")
     try:
