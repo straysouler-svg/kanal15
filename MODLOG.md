@@ -1,5 +1,12 @@
 # MODLOG — «Канал 15» (CB-рация для ETS2)
 
+## 2026-12-06 — разбор стрима #24: фиксы логики/чата (`c81f67c`) и пакет озвучки (14 реплик)
+
+- **Интенты (`intents.py`):** в `add_secrets()` выровнено вычитание `{s.strip() for s in _INTENT_STEMS}` (стем `"мент"` больше не съедает `"менты"/"ментов"` до проверки `police`); для `health` добавлены `"здоровьем"`, `"про здоровье"` и `_HEALTH_RX` (`как ... здоровь`); расширены `NAMES["buh"]` (`"главбух"`, `"людочк"`) и `_NAME_EXACT["buh"]` (`"бух"`, `"люда"`, `"люд"`, `"люде"`, `"люду"`, `"людой"` — `"буханка"` и `"люди"` не триггерят).
+- **Эфир и чат (`cb_radio.py`, `streampeek.py`):** добавлен сессионный антиповтор `STREAMBOT_USED` / `STREAMBOT_LAST` для `streambot/ru`; в чате заглушки `dunno`/`not_heard`/`ack`/`greet` не затираются на `viewer/reply` — `viewer/reply` играет подводкой перед ответом, `answer_op()` поддерживает `buh` вне `world.inside`, а `not_heard`/`ack` для `buh` приводятся к `player/dunno`; backoff опроса YouTube `_CHAT_BACKOFF_S` (`20→40→80→120` с) при пустом эфире и повторных `403 liveChatEnded` сбрасывается только на успешном ответе `liveChat/messages`. Зафиксирован порог `quiet` в `mic_gate` (`test_mic_gate.py` `4/4`).
+- **Контент и озвучка (`level3_eleven.json`, 14 реплик):** переписан хук Палыча (`hooks/ment/01`, Вариант А), добавлены 5 прощаний Витька в конец `intent/bye` (`53..57`), перегенерирована `world/meet_again/05` Витька (`ЖелезЯка`), вычищены 7 ремарок `(усмехается)` у Ласточки и Палыча (`horn/seen/13`, `viewer/reply/23..24`, `roast_driver/12`, `fourth_wall/12`, `troll/23..24`). Расход синтеза: ElevenLabs (`1` реплика) — `74` симв.; OpenRouter `gpt-audio` (`13` реплик) — `$0.158`.
+- **Проверки:** `pyflakes` 0 новых, `test_streamchat.py` `19/19`, `test_mic_gate.py` `4/4`, `test_winmm_ptt.py` `6/6`, GigaAM QA `14/14 PASS`, `check_air.py` (`cb-radio` `5078` реакций и `build/app_personal`) код `0`, `sim_drive.py --seeds 1-20` `20/20 PASS`, `CB-Radio.exe --selftest` `SELFTEST OK`.
+
 ## 2026-12-06 — закрыт инцидент: heap corruption 0xc0000374 в winmm (тангента руля)
 
 - **Инцидент:** `build/app_personal/crash.log` — 3 нативных падения `Windows fatal exception: code 0xc0000374` (`STATUS_HEAP_CORRUPTION`), все в `PTT.poll → _scan_winmm → _winmm_buttons → joyGetDevCapsW` по пустым слотам (04.12 руль отсутствовал: «устройства: », сеанс 16:26 завершился этим падением).
