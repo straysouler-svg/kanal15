@@ -8,12 +8,13 @@ URL-параметры оверлея (решение 16.11, для чужих �
 layout=cinema (28.11, «киносплит» по макету build/subtitle_mock/cinema.html): верхняя плашка как в classic
 (эмблема + зона, решение Шефа ~19:35), полосы низа нет — мягкий градиент низа и субтитр-пилюля по центру;
 водяной знак «КАНАЛ 15» показывается только как деградация, когда верхняя плашка выключена (top=0, brand=1); «Ты» — голубой тег, «Проезжий» — серая
-рамка, местная реклама (kind 'ad' из ads.py) — рекламным щитом справа (3 слоя из overlay_assets/, шрифт
+рамка, местная реклама (kind 'ad' из ads.py) — рекламным щитом слева (3 слоя из overlay_assets/, шрифт
 Orelega One, моргание лампочек — CSS). Деградация: в layout!=cinema строка ad — обычная .line «Реклама: …».
 Слушает только 127.0.0.1 (из сети недоступен). Ничего не открывает и не трогает фокус игры.
 Текст реплики берётся по звуковому файлу из phrases/level3_eleven.json; в личных и общей сборках —
 вариант с нужным обращением (v_kirill / v_alive / v_neutral), никогда не «Железяка» чужому игроку."""
 import json
+import math
 import re
 import threading
 import time
@@ -36,6 +37,136 @@ _TEXT, _NAMES = {}, {}
 # rel -> actor: PLAYER.file(pick[1]) зовёт said() БЕЗ actor, поэтому автора строки берём из phrases json
 _SUB_NAMES, _REL_ACTOR = {}, {}
 _TAGS = re.compile(r"\[[^\]]*\]\s*|\([^)]*\)\s*")
+
+# Телеметрия контракта v2 для GET /telemetry (read-only, только 127.0.0.1); все правки под _lock.
+# Полная обратная совместимость с v1: все поля v1 на месте, сверху — расширения v2.
+TELEMETRY = {
+    "v": 2,
+    "ts": 0.0,
+    "state": "no_game",
+    "speed_kmh": 0.0,
+    "speed_limit_kmh": 0.0,
+    "gear": 0,
+    "brake": 0.0,
+    "rain": False,
+    "lights_high": False,
+    "blinker_left": False,
+    "blinker_right": False,
+    "fuel_low": False,
+    "rest_low": False,
+    "rpm": 0,
+    "park_brake": False,
+    "cruise_on": False,
+    "cruise_kmh": 0.0,
+    "lights_low": False,
+    "lights_hazard": False,
+    "lights_beacon": False,
+    "wear_max": 0.0,
+    "fuel_range_km": 0.0,
+    "trailer_attached": False,
+    "cargo_mass_t": 0.0,
+    "night": False,
+    "radio": {
+        "speaking": "",
+        "speaker_label": "",
+        "voice_level": 0.0,
+        "player_ptt": False,
+        "nearby": 0,
+        "speaking_kind": "",
+    },
+    "events": {
+        "horn_seq": 0,
+        "fine_seq": 0,
+        "bump_seq": 0,
+        "delivered_seq": 0,
+        "refuel_seq": 0,
+        "toll_seq": 0,
+        "ferry_seq": 0,
+        "flash_seq": 0,
+        "bond_seq": 0,
+        "chat_seq": 0,
+        "repair_seq": 0,
+        "donation_seq": 0,
+        "kerchunk_seq": 0,
+    },
+}
+
+
+def _finite(v, default=0.0):
+    """NaN/Inf/None/строка -> default; иначе float(v) — санитизация float-полей /telemetry v2."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return f if math.isfinite(f) else default
+
+
+def _int(v, default=0):
+    """Целое для /telemetry v2: _finite + round (NaN/Inf/10**400 -> default)."""
+    return int(round(_finite(v, float(default))))
+
+
+def telemetry_update(**kw):
+    """Обновить переданные поля TELEMETRY (не переданные не трогаем); radio.speaker_label из _NAMES."""
+    top = ("state", "speed_kmh", "speed_limit_kmh", "gear", "brake", "rain",
+           "lights_high", "blinker_left", "blinker_right", "fuel_low", "rest_low",
+           "rpm", "park_brake", "cruise_on", "cruise_kmh", "lights_low", "lights_hazard",
+           "lights_beacon", "wear_max", "fuel_range_km", "trailer_attached", "cargo_mass_t", "night")
+    radio = ("speaking", "speaker_label", "voice_level", "player_ptt", "nearby", "speaking_kind")
+    speaking_active = kw.get("speaking_active")     # 18.12: служебный флаг (PLAYER.playing или ads), в TELEMETRY не пишем
+    with _lock:
+        TELEMETRY["ts"] = round(time.time(), 3)      # 18.12 (Испытатель /telemetry v1): ts — момент последнего апдейта
+        for k in top:
+            if k not in kw:
+                continue
+            v = kw[k]
+            if k == "speed_kmh":
+                v = round(_finite(v, 0.0), 1)
+            elif k in ("speed_limit_kmh", "cruise_kmh", "fuel_range_km", "cargo_mass_t"):
+                v = round(max(0.0, _finite(v, 0.0)), 1)
+            elif k in ("brake", "wear_max"):
+                v = round(min(1.0, max(0.0, _finite(v, 0.0))), 2)
+            elif k == "gear":
+                v = _int(v, 0)
+            elif k == "rpm":
+                v = max(0, _int(v, 0))
+            TELEMETRY[k] = v
+        r = TELEMETRY["radio"]
+        for k in radio:
+            if k in kw:
+                r[k] = kw[k]
+        if "nearby" in kw:
+            r["nearby"] = max(0, _int(kw["nearby"], 0))
+        if "speaking" in kw or "speaker_label" in kw:
+            sp = kw.get("speaking", r.get("speaking")) or ""
+            lbl = kw.get("speaker_label")
+            if not lbl:
+                lbl = _NAMES.get(sp, sp).split(" (")[0] if sp else ""
+            r["speaker_label"] = lbl
+        if "speaking_kind" not in kw and kw.get("speaking") == "" and speaking_active is not True:
+            r["speaking_kind"] = ""     # v2: реплика кончилась (и не звучит actor=None / реклама) — сбрасываем вид речи
+        if "voice_level" in kw:
+            r["voice_level"] = round(min(1.0, max(0.0, _finite(kw["voice_level"], 0.0))), 2)
+
+
+def telemetry_event(name):
+    """Атомарно +1 к счётчику события: horn / fine / bump / delivered / refuel / toll / ferry /
+    flash / bond / chat / repair / donation / kerchunk (остальные игнорируются)."""
+    if name in ("horn", "fine", "bump", "delivered", "refuel", "toll", "ferry", "flash", "bond", "chat",
+                "repair", "donation", "kerchunk"):
+        with _lock:
+            TELEMETRY["events"][f"{name}_seq"] += 1
+            TELEMETRY["ts"] = round(time.time(), 3)
+
+
+def telemetry_snapshot():
+    """Свежая копия TELEMETRY (radio и events — тоже копии); ts — момент последнего апдейта
+    (не «сейчас»): клиент по ts видит реальную свежесть данных, а не фальшивый свежий ts при зависшем пуше)."""
+    with _lock:
+        out = dict(TELEMETRY)
+        out["radio"] = dict(TELEMETRY["radio"])
+        out["events"] = dict(TELEMETRY["events"])
+        return out
 
 
 def clean(t):
@@ -159,15 +290,24 @@ def said(rel, actor, dur=None):
         # (пул «Чат отвечает трассе») идут с тем же телефонным стилем офисной связи
         with _lock:
             STATE["phone"] = time.time()
+            TELEMETRY["radio"]["speaking_kind"] = "phone"      # v2: вид речи для /telemetry
+        if "/buh/donation" in f"/{rel}" or rel.startswith("reactions/buh/donation"):
+            telemetry_event("donation")
         _push("Бухгалтерия", text, "phone", "buh", dur)
         return
     if text and (eff_actor or "").startswith("x_"):   # passing foreigner: «Проезжий»/sub_name, text = translation
+        with _lock:
+            TELEMETRY["radio"]["speaking_kind"] = "foreign"
         _push(_SUB_NAMES.get(eff_actor) or "Проезжий", text, "foreign", "foreign", dur)
     elif text:
+        with _lock:
+            TELEMETRY["radio"]["speaking_kind"] = "radio"
         _push(_NAMES.get(eff_actor, eff_actor or "Эфир").split(" (")[0], text, "radio", eff_actor, dur)
 
 
 def foreign(lang_name):
+    with _lock:
+        TELEMETRY["radio"]["speaking_kind"] = "foreign"     # v2: вид речи для /telemetry
     _push("Проезжий", f"говорит {lang_name}", "foreign", "foreign")
 
 
@@ -175,8 +315,17 @@ def ad(head, dur=None):
     """28.11: местная реклама пошла в эфир (ads.py) — её РУССКИЙ ПЕРЕВОД попадает в оверлей.
     В layout=cinema рендерится рекламным щитом (billboard_*), в остальных — обычной .line «Реклама: …»."""
     if head:
+        with _lock:
+            TELEMETRY["radio"]["speaking_kind"] = "ad"          # v2: вид речи для /telemetry
         _push("Реклама", head, "ad", "ad", dur)
         _log(f"overlay: ad {(head or '')[:40]!r} dur={dur}")   # 28.11 вечер: живая диагностика щита (стрим #19)
+
+
+def director(hook_id, text, has_mat=False, dur=14.0):
+    """18.12 (streamer_director_pilot): подсказка хука от «Режиссёра за кадром» (личный банк Shorts).
+    kind='director' — золотая рамка в cinema и золотой who в classic; dur держит подсказку >=12 с."""
+    suffix = " [чистый дубль для YT!]" if has_mat else ""
+    _push("Режиссёр (за кадром)", f"#{int(hook_id):02d}: {text}{suffix}", "director", "director", dur=dur)
 
 
 def chat(platform, author, target):
@@ -185,6 +334,7 @@ def chat(platform, author, target):
     сырой текст сообщения зрителя сюда НЕ передаётся никогда (правило пилота)."""
     who = "Чат Twitch" if platform == "twitch" else "Чат YouTube" if platform == "youtube" else "Чат"
     _push(who, f"{author} → {target}", "chat", "chat", dur=5.0)
+    telemetry_event("chat")              # v2: событие обращения из чата для /telemetry
 
 
 def ad_stop():
@@ -244,6 +394,7 @@ def bond(text):
     """Friendship level changed: «Лиса: теперь вы приятели ♥♥» as a line on the bottom bar."""
     if text:
         _push("Канал 15", text, "bond", "bond")
+        telemetry_event("bond")              # v2: событие изменения дружбы для /telemetry
 
 
 def snapshot():
@@ -284,6 +435,7 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transpa
 .line .who{color:var(--gold);font-weight:700;margin-right:12px}
 .line.you .who{color:var(--you)}
 .line.chat .who{color:#b98cff}
+.line.director .who{color:#ffd166}
 .line.phone .who{color:#7ee08a}
 .line.bond .who{color:#ff8fb1}
 .line.bond{color:#ffd1dc}
@@ -310,17 +462,19 @@ html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:transpa
  text-align:center;box-shadow:0 4px 24px rgba(0,0,0,.45)}
 #cue.you .tag{color:var(--you)}
 #cue.chat .tag{color:#b98cff}
+#cue.director .pill{border:2px solid #ffd166;box-shadow:0 0 18px rgba(255,209,102,.35)}
+#cue.director .tag{color:#ffd166}
 #cue.foreign .pill{border:2px solid #b9c2cf;font-size:32px}
 #cue.foreign .tag{color:#b9c2cf;letter-spacing:1px;text-transform:none;font-size:20px}
 /* рекламный щит (letter board из billboard_2.png; 3 слоя одной ширины — верх/тайлящаяся середина/низ) */
-#cue.ad{left:auto;right:90px;top:290px;bottom:auto;transform:none;width:620px;max-width:none;gap:0}
+#cue.ad{left:36px;right:auto;top:320px;bottom:auto;transform:none;width:500px;max-width:none;gap:0}
 .bb-top{width:100%;background-size:100% 100%;position:relative}
 .bb-bulb{position:absolute;width:15px;height:15px;border-radius:50%;transform:translate(-50%,-50%);
  background:radial-gradient(circle at 40% 35%,#fff8d8,#ffd76e 55%,rgba(255,200,90,0) 78%);
  filter:drop-shadow(0 0 6px #ffcf5e);animation:bbblink 1.8s ease-in-out infinite}
 @keyframes bbblink{0%,100%{opacity:1}50%{opacity:.2}}
 .bb-mid{width:100%;box-sizing:border-box;background-repeat:repeat-y;background-size:100% auto;
- padding:14px 46px 20px;color:#17171a;text-align:center;
+ padding:12px 38px 18px;color:#17171a;text-align:center;
  font-family:"Orelega One","Arial Narrow",Arial,sans-serif;font-weight:400;
  line-height:1.32;text-transform:none;letter-spacing:0;font-size:var(--bbfs,34px)}
 .bb-mid b{color:#b3261e;font-weight:400}
@@ -366,7 +520,7 @@ const C=OVCFG,$=id=>document.getElementById(id);
   if(C.brand===false&&C.zone===false)v(top,false);
  }
 })();
-/* 28.11: рендер cinema — одна последняя строка как кино-субтитр; реклама (kind 'ad') — щитом справа */
+/* 28.11: рендер cinema — одна последняя строка как кино-субтитр; реклама (kind 'ad') — щитом слева */
 function renderCinema(lines,cur){
  const cue=$('cue'),bw=$('brandw');
  const BW=(C.brand!==false&&C.top===false);   /* brandw — деградация: только когда верхняя плашка выключена */
@@ -378,14 +532,14 @@ function renderCinema(lines,cur){
   const txt=esc(cur.text).replace(/[„“]([^„“]*)[„“]/g,'<b>„$1“</b>');
   /* шкала Шефа 28.11: <=120 зн — 38px, <=170 — 34px, <=210 — 30px, длиннее — 28px (минимум 28) */
   const L=cur.text.length;
-  const fs=L<=120?38:(L<=170?34:(L<=210?30:28));
+  const fs=L<=120?32:(L<=170?28:(L<=210?25:23));
   const ar=(n)=>{const s=(AD.sizes||{})[n];return s?(';aspect-ratio:'+s[0]+'/'+s[1]):''};
   cue.innerHTML='<div class="bb-top" style="background-image:url('+AD.top+')'+ar('top')+'">'+bulbs+'</div>'+
    '<div class="bb-mid" style="background-image:url('+AD.mid+');--bbfs:'+fs+'px">'+txt+'</div>'+
    '<div class="bb-bot" style="background-image:url('+AD.bot+')'+ar('bot')+'"></div>';
   return;
  }
- cue.className=(cur.kind==='you'||cur.kind==='foreign'||cur.kind==='chat')?cur.kind:'';
+ cue.className=(cur.kind==='you'||cur.kind==='foreign'||cur.kind==='chat'||cur.kind==='director')?cur.kind:'';
  cue.style.display='flex';bw.style.display=BW?'flex':'none';
  cue.innerHTML='<div class="tag">'+esc(cur.who)+'</div><div class="pill">'+esc(cur.text)+'</div>';
 }
@@ -393,8 +547,10 @@ let last=-1, lasttxt="", talker=null;
 function esc(s){return s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
 /* 26.11: длинные реплики живут дольше — базовые 45 с + 35 мс за символ сверх ~90.
    28.11: реклама живёт ровно длительность ролика (kind 'ad', поле d).
+   18.12: подсказка Режиссёра (kind 'director') живёт не меньше 12 с.
    01.12: с длительностью аудио (поле d) строка живёт столько + 4 с; без неё — 8–20 с по длине текста */
 function dwell(l){if(l.kind==='ad'&&l.d)return Math.max(20,l.d);
+ if(l.kind==='director'&&l.d)return Math.max(12,l.d);
  if(l.d>0)return Math.max(8,l.d+4);
  return Math.max(8,Math.min(20,6+(l.text||"").length*0.06))}
 async function tick(){
@@ -674,6 +830,9 @@ class _H(BaseHTTPRequestHandler):
             body, ctype = json.dumps(snapshot(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
         elif u.path == "/journal_state":                       # 22.11: полный журнал сессии для /journal
             body, ctype = json.dumps(journal_snapshot(), ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8"
+        elif u.path == "/telemetry":                           # read-only телеметрия v1 (контракт 18.12)
+            # 18.12 (Испытатель): allow_nan=False — NaN/Inf не должны уйти клиенту даже при сбое санитизации
+            body, ctype = json.dumps(telemetry_snapshot(), ensure_ascii=False, allow_nan=False).encode("utf-8"), "application/json; charset=utf-8"
         elif u.path == "/journal":                             # 22.11: страница журнала эфира (из трея)
             body, ctype = PAGE_JOURNAL.encode("utf-8"), "text/html; charset=utf-8"
         elif u.path.rstrip("/") == "/v":
@@ -687,10 +846,27 @@ class _H(BaseHTTPRequestHandler):
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
+            if u.path == "/telemetry":
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass                     # 29.11 (аудит B.11): OBS перезагрузил сцену посреди ответа — не шумим
+
+    def do_OPTIONS(self):
+        from urllib.parse import urlsplit
+        is_t = urlsplit(self.path).path == "/telemetry"
+        try:
+            self.send_response(204 if is_t else 405)
+            if is_t:
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
 
     def log_message(self, *a):
         pass

@@ -68,17 +68,45 @@ def saves_dir():
     return SAVES
 
 
+_BCRYPT = None
+
+
+def _bcrypt():
+    """bcrypt.dll с явными сигнатурами x64 (NTSTATUS = c_long): без argtypes ctypes обрезает
+    64-битные хендлы/указатели -> нативный краш 0x80000003 при GC (14.12).
+    Хендл WinDLL кэшируем лениво один раз на процесс."""
+    global _BCRYPT
+    if _BCRYPT is not None:
+        return _BCRYPT
+    import ctypes
+    from ctypes import wintypes
+    bc = ctypes.WinDLL("bcrypt")
+    vp, u32, wstr = ctypes.c_void_p, wintypes.ULONG, wintypes.LPCWSTR
+    bc.BCryptOpenAlgorithmProvider.argtypes = [ctypes.POINTER(vp), wstr, wstr, u32]
+    bc.BCryptSetProperty.argtypes = [vp, wstr, vp, u32, u32]
+    bc.BCryptGenerateSymmetricKey.argtypes = [vp, ctypes.POINTER(vp), vp, u32, vp, u32, u32]
+    bc.BCryptDecrypt.argtypes = [vp, vp, u32, vp, vp, u32, vp, u32, ctypes.POINTER(u32), u32]
+    bc.BCryptDestroyKey.argtypes = [vp]
+    bc.BCryptCloseAlgorithmProvider.argtypes = [vp, u32]
+    for name in ("BCryptOpenAlgorithmProvider", "BCryptSetProperty", "BCryptGenerateSymmetricKey",
+                 "BCryptDecrypt", "BCryptDestroyKey", "BCryptCloseAlgorithmProvider"):
+        getattr(bc, name).restype = ctypes.c_long
+    _BCRYPT = bc
+    return bc
+
+
 def aes_cbc_decrypt(key, iv, data):
     """AES via Windows CNG (bcrypt.dll) - no extra Python packages needed."""
     import ctypes
     from ctypes import wintypes
-    bc = ctypes.WinDLL("bcrypt")
+    bc = _bcrypt()
     alg, hkey = ctypes.c_void_p(), ctypes.c_void_p()
     if bc.BCryptOpenAlgorithmProvider(ctypes.byref(alg), "AES", None, 0):
         raise OSError("BCryptOpenAlgorithmProvider")
     try:                                   # 29.11 (аудит B.16): хендл alg закрываем и при ошибке ниже
         mode = "ChainingModeCBC"
-        bc.BCryptSetProperty(alg, "ChainingMode", ctypes.create_unicode_buffer(mode), (len(mode) + 1) * 2, 0)
+        if bc.BCryptSetProperty(alg, "ChainingMode", ctypes.create_unicode_buffer(mode), (len(mode) + 1) * 2, 0):
+            raise OSError("BCryptSetProperty")
         kb = ctypes.create_string_buffer(key, len(key))
         if bc.BCryptGenerateSymmetricKey(alg, ctypes.byref(hkey), None, 0, kb, len(key), 0):
             raise OSError("BCryptGenerateSymmetricKey")

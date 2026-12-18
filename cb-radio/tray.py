@@ -239,6 +239,8 @@ def start(cfg, cfg_file, log_file, root, names, version="?"):
         # 2026-11-07 (user): a quiet voluntary donation link, nothing more - no pop-ups, no reminders, ever
         Item("☕ На токены и хлебушек", open_url(cfg.get("donate_url") or DONATE_URL)),
         Menu.SEPARATOR,
+        Item("Закрываться вместе с игрой", lambda icon, item: hook("exit_with_game_toggle")(),
+             checked=lambda i: bool(hook("exit_with_game_on", True)())),
         Item("Выключить рацию", quit_),
     )
     _icon = pystray.Icon("kanal15", _image(base, STATE["st"]), "Канал 15", menu)

@@ -19,6 +19,7 @@ WRONG_PLUGIN = "ETS2SharedMemoryMapPlugin64.dll"   # makes SCSTelemetryShared �
 EVENTS_PLUGIN = "scs-telemetry.dll"
 VC_EVENTS = ("msvcp140.dll", "vcruntime140.dll")      # Visual C++ 2015-2022 x64, what scs-telemetry.dll imports
 GAME_EXE = "eurotrucks2.exe"
+GAME_EXES = ("eurotrucks2.exe", "amtrucks.exe")
 _k = ctypes.WinDLL("kernel32", use_last_error=True)
 _k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
 _k.OpenProcess.restype = wintypes.HANDLE
@@ -69,6 +70,28 @@ def game_process():
     finally:
         _k.CloseHandle(snap)
     return None
+
+
+def any_game_running():
+    """-> True, если запущен любой процесс из GAME_EXES (ETS2 или ATS); False, если снимок удался,
+    а игра не найдена; None, если снимок процессов не удался или возникла ошибка (не закрывать рацию)."""
+    try:
+        snap = _k.CreateToolhelp32Snapshot(2, 0)              # TH32CS_SNAPPROCESS
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            return None
+        try:
+            e = _PE()
+            e.dwSize = ctypes.sizeof(e)
+            ok = _k.Process32FirstW(snap, ctypes.byref(e))
+            while ok:
+                if e.szExeFile.lower() in GAME_EXES:
+                    return True
+                ok = _k.Process32NextW(snap, ctypes.byref(e))
+        finally:
+            _k.CloseHandle(snap)
+    except Exception:
+        return None
+    return False
 
 
 def game_dir(exe):

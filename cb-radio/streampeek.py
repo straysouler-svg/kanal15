@@ -290,9 +290,11 @@ def _fetch(log):
         br = api("liveBroadcasts", {"part": "id", "broadcastStatus": "active"})
         items = br.get("items") or []
         if not items:
-            return None                      # активного эфира нет
+            _fail_log(log, "зрители: активного эфира нет (liveBroadcasts пуст) — тик повторит")
+            return None
         vid = items[0].get("id")
         if not vid:
+            _fail_log(log, "зрители: у активного liveBroadcasts нет id — тик повторит")
             return None
         data = api("videos", {"part": "liveStreamingDetails", "id": vid})
     except Exception as e:
@@ -300,10 +302,12 @@ def _fetch(log):
         return None
     items = data.get("items") or []
     if not items:
+        _fail_log(log, f"зрители: videos.list пуст для эфира {vid} — тик повторит")
         return None
     try:
         return int(items[0].get("liveStreamingDetails", {}).get("concurrentViewers"))
     except (TypeError, ValueError):
+        _fail_log(log, "зрители: в liveStreamingDetails нет concurrentViewers (эфир стартовал без счётчика?)")
         return None
 
 

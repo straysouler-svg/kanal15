@@ -30,6 +30,7 @@ import ctypes  # noqa: E402
 import gc  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
+import math  # noqa: E402
 import random  # noqa: E402
 import re  # noqa: E402
 import socket  # noqa: E402
@@ -217,8 +218,8 @@ DEFAULT_CFG = {
     "stream_chat_user_cool_s": 45,    # 02.12: кулдаун на одного зрителя, настоящие секунды
     "stream_chat_ad_cool_s": 300,      # 02.12: кулдаун «!реклама», настоящие секунды
     "stream_chat_allow_roast": True,   # 02.12: False — грубость/подколки зрителей (rude/mock/swear) игнорируются
-    "stream_banter_min_s": 90,     # 20.11 (стрим #11, второй запрос «совсем молчали»): интервал обращений 90-150 с
-    "stream_banter_max_s": 150,    # (было 120-240; бантер звучит ТОЛЬКО в режиме стрима, обычная езда не задета)
+    "stream_banter_min_s": 150,    # 16.12 (стрим #27, бантер теснил эфир): интервал обращений 150-240 с
+    "stream_banter_max_s": 240,    # (было 90-150 с 20.11; бантер звучит ТОЛЬКО в режиме стрима, обычная езда не задета)
     "stream_banter_cool_s": [120, 240],   # 20.11: кулдаун на актёра после обращения (было 180-360)
     "horn_button": {"device": "", "button": None},  # «кнопка гудка» для ответа водителю: как тангента (winmm)
     "ptt": {"device": "", "button": None},  # 29.11 (аудит A.1): пустой дефолт — у руля пользователя нет «R5 Base»;
@@ -239,6 +240,15 @@ DEFAULT_CFG = {
     "cab_bed_pilot": False,        # 25.11: непрерывный фон кабины у водителей (cab_bed.py) — зацикленная музыка
                                    # стиля актёра / дорожный эмбиент, дакинг под голос. Пилотные актёры — с wet-рендером
                                    # БЕЗ music-экстры (rerender_actor.py --nomusic), иначе двойная музыка
+    "director_pilot": False,       # 18.12: AI Director (director.py) — кривая темпа, utility-скоринг колоды, паузы/реклама
+    "semantic_intent_pilot": False,  # 18.12: Ступень 2 (intent_semantic.py) — ONNX rubert-tiny2 fallback при промахе стемов
+    "return_back_pilot": False,    # 18.12: возвращение игрока после отсутствия (director_state.json, пул return_back/<tier>)
+    "streamer_director_pilot": False,  # 18.12: «Режиссёр за кадром» (streamer_director.py) — подсказки хуков для Shorts
+    "streamer_director_first_s": [240, 360],   # первый хук после включения режима стрима (настоящие сек)
+    "streamer_director_min_s": 420,            # интервал между хуками: min..max настоящих секунд
+    "streamer_director_max_s": 660,
+    "exit_with_game": True,
+    "exit_with_game_delay_s": 12.0,
 }
 
 
@@ -585,6 +595,54 @@ class Game:
         return x, z, struct.unpack_from("<I", b, 160)[0]
 
 
+def parse_scs_telemetry(buf):
+    """Чистый разбор RenCloud scs-sdk-plugin v1.12.1 (Local\\SCSTelemetry) для /telemetry (контракт v2).
+    Смещения — design_telemetry_2026-11-11.md; NaN/Inf -> 0.0; короткий буфер (<1590) -> {};
+    события/прицеп читаются только при достаточной длине буфера (4304/4306/4308/4309/6081)."""
+    if not buf or len(buf) < 1590:
+        return {}
+
+    def _f(off):
+        v = struct.unpack_from("<f", buf, off)[0]
+        return v if math.isfinite(v) else 0.0
+
+    def _w(off):
+        v = _f(off)
+        return min(1.0, max(0.0, v))
+
+    gear = struct.unpack_from("<i", buf, 504)[0]
+    if gear == 0 and bool(buf[1587]):           # lightsReverse при нейтрали -> задняя (-1)
+        gear = -1
+    rest_stop = struct.unpack_from("<i", buf, 500)[0]
+    return {
+        "speed_kmh": round(abs(_f(948)) * 3.6, 1),
+        "speed_limit_kmh": round(max(0.0, _f(1068) * 3.6), 1),
+        "gear": gear,
+        "brake": 1.0 if buf[1586] else 0.0,
+        "rain": bool(buf[1577]),
+        "lights_high": bool(buf[1584]),
+        "blinker_left": bool(buf[1578]),
+        "blinker_right": bool(buf[1579]),
+        "fuel_low": bool(buf[1570]),
+        "rest_low": bool(0 < rest_stop < 60),
+        "rpm": max(0, int(round(_f(952)))),
+        "park_brake": bool(buf[1566]),
+        "cruise_on": bool(buf[1589]),
+        "cruise_kmh": round(max(0.0, _f(988) * 3.6), 1),
+        "lights_low": bool(buf[1583]),
+        "lights_hazard": bool(buf[1588]),
+        "lights_beacon": bool(buf[1585]),
+        "wear_max": max(_w(1036), _w(1040), _w(1044), _w(1048), _w(1052)),
+        "fuel_range_km": round(max(0.0, _f(1008)), 1),
+        "cargo_mass_t": round(max(0.0, _f(748) / 1000.0), 1),
+        "job_delivered": bool(buf[4303]) if len(buf) >= 4304 else False,
+        "toll_ev": bool(buf[4305]) if len(buf) >= 4306 else False,
+        "ferry_ev": bool(buf[4306] or buf[4307]) if len(buf) >= 4308 else False,
+        "refuel_ev": bool(buf[4308]) if len(buf) >= 4309 else False,
+        "trailer_attached": bool(buf[6080]) if len(buf) >= 6081 else False,
+    }
+
+
 class Fines:
     """Your fines from the SimHub telemetry map (Local\\SHSCSTelemetry; offsets found 2026-11-03:
     offence string @3436, amount int32 @4216, flag @4304). poll() -> offence string once per new fine."""
@@ -633,6 +691,27 @@ class Fines:
         self._last = sig
         return None
 
+    def truck_telemetry(self):
+        """Телеметрия грузовика (RenCloud Local\\SCSTelemetry) для /telemetry; сбой/короткий view -> {}.
+        Сегмент 1590..4399 НЕ закрываем здесь (его размер разберёт штатный poll())."""
+        try:
+            if not self._p:
+                for name in ("Local\\SCSTelemetry", "Local\\SHSCSTelemetry"):
+                    h = _k.OpenFileMappingW(4, False, name)
+                    if h:
+                        self._p = _k.MapViewOfFile(h, 4, 0, 0, 0)
+                        _k.CloseHandle(h)     # handle после MapView закрываем сразу
+                        break
+                if not self._p:
+                    return {}
+            sz = _view_size(self._p)
+            if sz < 1590:
+                return {}
+            b = ctypes.string_at(self._p, min(sz, 6084))
+            return parse_scs_telemetry(b)
+        except Exception:
+            return {}
+
 
 def bus_match(vid, bus_ids):
     """23.11: True, если vehicle id (vehicle.volvo.9700_23 и т.п.) содержит любой паттерн из bus_ids.
@@ -676,6 +755,29 @@ class Bus:
             return False
         vid = ctypes.string_at(self._p + 2428, 64).split(b"\0")[0].decode("ascii", "replace")
         return bus_match(vid, bus_ids)
+
+
+class GameExitWatch:
+    """Стоп-кран: закрывать рацию, когда игра реально закрылась (после того как была замечена в сессии)."""
+
+    def __init__(self):
+        self.seen_game = False
+        self.gone_since = None
+
+    def step(self, now, st, proc_running, enabled, delay_s=12.0):
+        if st != "no_game" or proc_running is True:
+            self.seen_game = True
+            self.gone_since = None
+            return False
+        if not enabled or not self.seen_game:
+            self.gone_since = None
+            return False
+        if proc_running is None:
+            return False
+        if self.gone_since is None:
+            self.gone_since = now
+            return False
+        return (now - self.gone_since) >= max(1.0, float(delay_s))
 
 
 # ---------------------------------------------------------------- push-to-talk
@@ -1569,12 +1671,28 @@ class Deck:
                     return 0.0
                 return BONDS.level(actors_of(p)[0]) * 0.25
 
+            dir_on = DIRECTOR is not None and bool((PLAYER.cfg or {}).get("director_pilot"))
+            dir_now = time.monotonic() if dir_on else 0.0
+
+            def director_k(p):
+                # 18.12 (director_pilot): utility-скоринг Режиссёра в [-0.6, +0.6]; DIRECTOR=None -> 0.0
+                if not dir_on:
+                    return 0.0
+                try:
+                    return DIRECTOR.score_item(p, actors_of(p), self.roles, dir_now)
+                except Exception:
+                    return 0.0
+
             pick = min(cands, key=lambda p: ((self.spoken.get(actors_of(p)[0], 0)
                                               + (8 if time.monotonic() < QUIET_UNTIL.get(actors_of(p)[0], 0) else 0))
                                              / self.weights.get(actors_of(p)[0], 1.0)
-                                             + mood_k(p) + bond_k(p), pos[p]))
+                                             + mood_k(p) + bond_k(p) + director_k(p), pos[p]))
         else:
-            pick = next((p for p in left if self._ok(p, left_set, last_voice, False)), None)
+            # 16.12 (стрим #27): fallback не должен обходить BONDS.lv_ok — как в фильтрах выше (1553)
+            # и ниже (1584): личные реплики (lvm) звучат только с подходящей дружбой, сценки — всегда
+            pool = ([p for p in left if p.startswith("scene/") or BONDS.lv_ok(actors_of(p)[0], p)]
+                    if BONDS else list(left))
+            pick = next((p for p in pool if self._ok(p, left_set, last_voice, False)), None)
         hist = [h for h in self.st.get("history", []) if h in have]
         if pick is None:
             # everything left in the deck is blocked right now (bye-phrases of absent actors,
@@ -1627,6 +1745,7 @@ class Deck:
 
 # ---------------------------------------------------------------- friendship & mood (bonds.py, 2026-11-06)
 BONDS = None
+DIRECTOR = None         # 18.12: AI Director (director.py) — создаётся в main() под director_pilot/return_back_pilot
 FEMALE = {"petrovna", "lastochka", "lisa", "sova", "vera", "soroka"}
 PERSONAL_KINDS = ("family", "family_edge", "salary", "health")   # на lv0–1 эфир уходит в уклончивые (reactions/bond/evade)
 BOND_UP = []          # (время озвучить, поставлено, актёр, новый уровень) — переходы дружбы вслух
@@ -2046,6 +2165,40 @@ class Player:
         self.said = {}           # actor -> (wav, n): his last line on air, for "повтори"
         self.said_n = 0          # every new line gets its number (repeats are counted per line)
         self.last_said = None    # actor who started a line last
+        self._env = None         # 10 Гц RMS-огибающая текущей реплики (voice_level для /telemetry)
+        self._env_t0 = 0.0
+        self.on_tick = None      # 18.12 (/telemetry v1): колбэк (now, st|None, force=False) из циклов воспроизведения
+
+    def _build_env(self, data, sr):
+        """10 Гц RMS-огибающая в [0, 1] (нормировка к пику); звук не меняется, сбой -> _env=None."""
+        try:
+            x = np.asarray(data, dtype=np.float32)
+            if x.ndim > 1:
+                x = x.mean(axis=1)
+            win = int(sr) // 10
+            n = len(x) // win if win > 0 else 0
+            if n <= 0:
+                self._env = None
+                return
+            seg = x[:n * win].reshape(n, win)
+            rms = np.sqrt(np.mean(seg * seg, axis=1))
+            peak = float(rms.max()) if len(rms) else 0.0
+            self._env = (np.clip(rms / peak, 0.0, 1.0).tolist() if peak > 1e-6 else [0.0] * n)
+        except Exception:
+            self._env = None
+
+    def voice_level(self, now=None):
+        """Уровень голоса [0, 1] для оверлея: 0 вне эфира, шаг 10 Гц от _env_t0 (фолбэк 0.55)."""
+        if not self.playing:
+            return 0.0
+        try:
+            if self._env is not None and len(self._env):
+                i = int(((now if now is not None else time.monotonic()) - self._env_t0) * 10)
+                if 0 <= i < len(self._env):
+                    return min(1.0, max(0.0, float(self._env[i])))
+        except Exception:
+            pass
+        return 0.55
 
     def idle(self, sec, allow_engine_off=False):
         """Wait, keep reading the wheel. False if the game stopped 'driving' meanwhile.
@@ -2060,6 +2213,11 @@ class Player:
                 _st = self.game.state(self.cfg["require_engine_on"])
                 if _st != "driving" and not (allow_engine_off and _st == "engine_off"):
                     return False
+            if self.on_tick:         # 18.12: голосовой тик -> /telemetry не реже 50 мс во время пауз
+                try:
+                    self.on_tick(time.monotonic(), _st if self.game else None)
+                except Exception:
+                    pass
         return True
 
     def file(self, path, actor=None, replay=False, allow_engine_off=False):
@@ -2091,6 +2249,8 @@ class Player:
             if not actor and Path(path).name.startswith(("kerchunk_", "enter_")):
                 if STATIC_NOW["k"] <= 0:                 # «Помехи: без помех» - no clicks / crackles at all
                     return "ok"
+                if OVERLAY and Path(path).name.startswith("kerchunk_"):
+                    OVERLAY.telemetry_event("kerchunk")
                 data = data * STATIC_NOW["k"] ** 0.5     # half the static = a bit quieter clicks, not silent
             # 22.11: DSP-модуль голосов проезжих (voicedsp, ТЗ Дмитрия): только пулы проезжих,
             # только под пилотом voicedsp_pilot (дефолт выкл). Наши актёры через модуль НЕ проходят.
@@ -2147,6 +2307,13 @@ class Player:
             log(f"не смог проиграть {Path(path).name}: {e}")
             return "error"
         self.playing, self.speaker = True, actor
+        self._env_t0 = t0
+        self._build_env(data, sr)
+        if self.on_tick:             # 18.12: старт реплики — сразу speaking/voice_level в /telemetry (force, вне 10 Гц)
+            try:
+                self.on_tick(t0, None, force=True)
+            except Exception:
+                pass
         if actor and not replay:
             self.said_n += 1
             self.said[actor] = (path, self.said_n)    # even if you cut him off: "повтори" gets it whole
@@ -2182,6 +2349,11 @@ class Player:
                             except Exception:
                                 pass
                         return "paused"
+                if self.on_tick:     # 18.12: голосовой тик -> /telemetry не реже 50 мс во время реплики
+                    try:
+                        self.on_tick(time.monotonic(), _st if self.game else None)
+                    except Exception:
+                        pass
             if actor:
                 self.spoke.add(actor)
                 self.spoke_at[actor] = time.monotonic()
@@ -2201,9 +2373,15 @@ class Player:
                 except Exception:
                     pass
             self.playing = False
+            self._env = None
             if actor:
                 self.last_speaker, self.last_t = actor, time.monotonic()
             self.speaker = None
+            if self.on_tick:         # 18.12: конец реплики — сразу speaking=""/voice_level=0.0 в /telemetry (force)
+                try:
+                    self.on_tick(time.monotonic(), None, force=True)
+                except Exception:
+                    pass
 
     def street(self, data, sr, actor=None):
         """Звук «с улицы» (гудок с дороги, пилот «мигни — бибикну»): БЕЗ радиофильтра и помех —
@@ -2231,9 +2409,16 @@ class Player:
                         sd.stop()        # 29.11 (аудит B.10): как в file() — гарантированно глушим звук
                         return "ptt"
                 time.sleep(0.02)
-                if self.game and self.game.state(self.cfg["require_engine_on"]) != "driving":
-                    sd.stop()
-                    return "paused"
+                if self.game:
+                    _st = self.game.state(self.cfg["require_engine_on"])
+                    if _st != "driving":
+                        sd.stop()
+                        return "paused"
+                if self.on_tick:         # 18.12: голосовой тик -> /telemetry не реже 50 мс во время звука
+                    try:
+                        self.on_tick(time.monotonic(), _st if self.game else None)
+                    except Exception:
+                        pass
             return "ok"
         finally:
             self.playing = False
@@ -2840,6 +3025,20 @@ class Operator:
             self.support = False
             return
         intent, who = intents.understand(text) if text else (None, None)
+        # 18.12 (semantic_intent_pilot): Ступень 2 — строго fallback при промахе стемов, только для игрока
+        # (гость/чат GUEST_QUIET не трогаем: у зрителей NONE — легальный viewer/reply). Адресат who сохраняется.
+        if (intent is None and text and not GUEST_QUIET[0]
+                and (PLAYER.cfg or {}).get("semantic_intent_pilot")):
+            try:
+                import intent_semantic
+                res = intent_semantic.semantic_intent(
+                    text, context_flags=(DIRECTOR.context_flags() if DIRECTOR else ()))
+                if res.get("accepted"):
+                    intent = res["intent"]
+                    log(f"тангента: семантический fallback «{text[:60]}» -> {intent} "
+                        f"(score={res['score']:.3f}, margin={res['margin']:.3f})")
+            except Exception as e:
+                log(f"semantic_intent: {e!r}")
         self.reply_attached = False     # 22.11 (решение Дмитрия, экзамен-2): True — адресат приклеен
                                         # по «ответ ему» (последний говоривший), а НЕ распознан в тексте
         # 2026-11-11: несколько вопросов одной репликой («как дела, куда едешь, как погода?») — отвечаем
@@ -3888,7 +4087,12 @@ class Operator:
             # эфир подтверждает приём, метка встаёт на народную карту. Маркер вопроса у police — «?»:
             # вопросные слова без «?» вопросом не считаем, иначе честное предупреждение
             # «Полиция там, где я еду» получало противоречащий police_no (эпохи корпуса 22.11)
-            if "?" not in (self.heard_text or ""):
+            # 16.12 (стрим #27): бытовые «камеры» («не будешь беспокоиться за камеры», «веб-камера») —
+            # не предупреждение о полиции: метку на народную карту не ставим, эфир просто подтверждает приём
+            if _police_bytovoe(self.heard_text or ""):
+                log("народная карта: «камеры» в бытовом контексте — метку не ставим")
+                group, kind = "player", "ack"
+            elif "?" not in (self.heard_text or ""):
                 # 01.12 (стрим #21, 21:11:18): «Дорога ровная, а полосатых не видел» — ОТРИЦАНИЕ наличия
                 # полиции, не предупреждение: метку на народную карту не ставим, эфир просто подтверждает
                 # приём (player/ack). Многословные формы («не видел», «без полици») — стемами от границы
@@ -4320,6 +4524,7 @@ def line_of(group, kind, actor):
 # 04.12 (разбор стрима #23, пул reactions.viewer.troll): выбор отбивки по ТЕМЕ подкола —
 # vitek на «успеешь на свадьбу?» отвечает про сборы («Успею, успею!»), а не про трезвость.
 _TROLL_TXT = None                # ленивый кэш текстов пула (индекс = номер wav - 1)
+TROLL_LAST = {}                  # 16.12 (стрим #27): actor -> последняя сыгранная troll-wav (без дублей подряд)
 _TROLL_STOP = frozenset(         # служебные слова вопроса — не тема подкола
     "и а но что как ты вы он она оно это тот эта все еще уже вот там тут тебя тебе вас вам "
     "для при про над под без не со во от до за по на в с у о об же ли бы ну да нет вообще "
@@ -4350,7 +4555,8 @@ def _troll_stems(text):
 
 def _troll_pick(who, vtxt):
     """(who, wav) отбивки troll по теме подкола vtxt; темы не нашлось (0 совпадений) или
-    текст вопроса не доехал — обычный line_of (случайная свежая отбивка этого водителя)."""
+    текст вопроса не доехал — случайная свежая отбивка этого водителя из пула troll с чтением
+    TROLL_LAST (без повтора только что звучавшей wav)."""
     pool = [x for x in reaction_pool("viewer", "troll") if x[0] == who]
     if not pool:
         return None
@@ -4371,9 +4577,25 @@ def _troll_pick(who, vtxt):
             elif score == best_score and score > 0:
                 best.append(cand)
     if not best:
-        return line_of("viewer", "troll", who)
-    pick = random.choice(fresh_first(best))              # недавно звучавшие — в хвост
+        # 16.12 (ревью gpt-6.3-astra, MINOR): раньше здесь был line_of() — он не читает TROLL_LAST
+        # и мог повторить только что сыгранную wav; выбираем из пула с тем же приоритетом свежести
+        last0 = TROLL_LAST.get(who)
+        fresh_pool = [x for x in pool if str(x[1]) != last0] or pool
+        pick = random.choice(fresh_first(fresh_pool))
+        heard(pick[1])
+        TROLL_LAST[who] = str(pick[1])
+        return pick
+    last = TROLL_LAST.get(who)
+    fresh_best = [x for x in best if str(x[1]) != last]
+    if fresh_best:
+        pick = random.choice(fresh_first(fresh_best))      # недавно звучавшие — в хвост
+    else:
+        # 16.12 (стрим #27): после выкидывания последней wav best опустел — случайная свежая из пула;
+        # повтор разрешён только если у актёра ровно один файл
+        alt = [x for x in pool if str(x[1]) != last]
+        pick = random.choice(fresh_first(alt or pool))
     heard(pick[1])
+    TROLL_LAST[who] = str(pick[1])
     return pick
 
 
@@ -4756,7 +4978,8 @@ def _streambot_line():
             STREAMBOT_USED.clear()
         STREAMBOT_USED.add(str(pick[1]))
         STREAMBOT_LAST[0] = str(pick[1])
-        log("режим стрима: проезжий комментирует зрителей (streambot/ru)")
+        # 16.12 (стрим #27): имя WAV в лог — при глитче звука искать точный файл по журналу
+        log(f"режим стрима: проезжий комментирует зрителей (streambot/ru, {Path(pick[1]).name})")
         return True
     return False
 
@@ -4848,6 +5071,8 @@ def horn_scene(mouth, who, direct=False):
     buf = horn_mod.horn_buffer(timbre, radio_m, side="left" if oncoming else "center", pattern=pat)
     dd = w.distance(actor)
     dd = min(dd, HORN_RADIO_DEGRADE_M / w.range) if dd is not None else None
+    if OVERLAY:
+        OVERLAY.telemetry_event("horn")      # 18.12 (Испытатель): событие — в НАЧАЛЕ гудка, а не после
     PLAYER.street(degrade(buf, horn_mod.SR_DEFAULT, dd), horn_mod.SR_DEFAULT)   # по рации
     if HORN_NEAR_M <= meters <= HORN_FAR_M and PLAYER.idle(min(meters / horn_mod.C_AIR, 5.0)):
         # уличный слой — только в окне 150-2500 м; задержка от РЕАЛЬНЫХ метров, синтез с потолком 1.5 км
@@ -5430,8 +5655,74 @@ def _is_stream_buh(kind):
         or kind.startswith(("viewers__", "chat__", "donate_pitch__"))
 
 
+def _net_first_polls(t0):
+    """Первые слоты опросов сетевого потока ОТНОСИТЕЛЬНО t0 (monotonic). 16.12 (стрим #27): раньше
+    стояли абсолютные константы 60.0/90.0/... — на Windows monotonic() = аптайм в тысячах секунд,
+    и на первой же итерации chat/subs/pitch залпом били по старому viewers_state.json ДО session_start."""
+    return {"viewers": t0 + 60.0, "chat": t0 + 90.0, "subs": t0 + 120.0, "sc": t0 + 150.0,
+            "pitch": t0 + 200.0, "don": t0 + 60.0}
+
+
+# 16.12 (стрим #27, ложный пост в 1798 м): бытовые «камеры» — «не будешь беспокоиться за камеры»,
+# «веб-камера» — не предупреждение о полиции на трассе
+# 16.12 (ревью gpt-6.3-astra, MINOR): тревожные стемы привязаны к «камер» и отсечены прямыми
+# словами про полицию — иначе глушилось настоящее предупреждение («Не переживай, впереди полиция!»)
+_POLICE_BYTOVOE_RE = re.compile(r"веб ?камер")            # веб-камера — всегда бытовой контекст
+_POLICE_BYTOVOE_CARE_RE = re.compile(r"беспоко|пережива|волнуе")
+_POLICE_WORDS_RE = re.compile(r"полици|мент|дпс|гаи|полосат|патрул")
+
+
+def _police_bytovoe(text):
+    """True — «камеры» в бытовом/тревожном контексте (забота, веб-камера), а не радары на дороге:
+    метку на народную карту не ставим. Дорожные формы («впереди камеры», «понатыкано камер») и
+    прямые предупреждения о полиции («не переживай, впереди полиция») — False."""
+    import intents
+    t = intents.norm(text or "")
+    if _POLICE_BYTOVOE_RE.search(t):
+        return True
+    if "камер" not in t or not _POLICE_BYTOVOE_CARE_RE.search(t):
+        return False
+    return not _POLICE_WORDS_RE.search(t)
+
+
+# 16.12 (стрим #27): реплики buh/stream_greet про толпу («вас очень много») при 0/None зрителях не звучат
+_GREET_CROWD_RE = re.compile(r"вас.{0,40}много|посчитала вас|сч[её]ты задымились")
+
+
+def _buh_greet_pool(pool):
+    """reactions/buh/stream_greet минус реплики про «вас очень много» — для случаев streampeek
+    viewers 0/None (первый опрос ещё не прошёл). Остаются другие реплики — берём их; весь пул
+    про толпу — фильтр не применяем (лучше толпа, чем повтор/тишина)."""
+    try:
+        texts = [x for x in (load_phrases().get("reactions", {}).get("buh", {})
+                             .get("stream_greet") or []) if isinstance(x, dict)]
+    except Exception:
+        return pool
+
+    def crowd(x):
+        try:
+            t = str(texts[int(Path(x[1]).stem) - 1].get("text") or "")
+        except (TypeError, ValueError, IndexError):
+            return False
+        return bool(_GREET_CROWD_RE.search(t))
+
+    kept = [x for x in pool if not crowd(x)]
+    return kept or pool
+
+
+def _buh_pool(kind):
+    """Пул голосовой бухгалтерии: свой kind, иначе generic. 16.12 (стрим #27): stream_greet при
+    0/None зрителях (счётчик ещё не опрошен) — без реплик про толпу, если остаются другие."""
+    if kind == "stream_greet":
+        pool = reaction_pool("buh", "stream_greet")
+        if pool and not streampeek.load_state().get("viewers"):
+            pool = _buh_greet_pool(pool)
+        return pool or reaction_pool("buh", "generic")
+    return reaction_pool("buh", kind) or reaction_pool("buh", "generic")
+
+
 def main(argv):
-    global TRAY_STATE, OVERLAY, GUEST_HOOK
+    global TRAY_STATE, OVERLAY, GUEST_HOOK, DIRECTOR
     if WINDOWLESS or sys.stderr is None:      # 20.11 (стрим #11): print в умирающую консоль ронял рацию
         try:                                  # (OSError 22 на print) — под pythonw/закрытом окне все
             sys.stdout = open(os.devnull, "w")   # print'ы глушим devnull'ом, журнал — файлом
@@ -5447,6 +5738,9 @@ def main(argv):
         _report_prev_crash()
     except Exception:
         pass
+    import ads          # 16.12 (ревью gpt-6.3-astra, CRITICAL): БЕЗУСЛОВНО — buh_q главного цикла
+                         # держит ads.is_playing(); при ads_pilot=False (публичный дефолт) условные
+                         # import ads внутри веток не выполнялись -> UnboundLocalError каждую секунду
     cfg = load_cfg()
     load_variant(cfg)
     if VARIANT:
@@ -5486,6 +5780,26 @@ def main(argv):
             PLAYER.item(p)
             time.sleep(0.6)
         return
+    # 18.12: AI Director (Ступень 1) — только под пилотами; состояние в отдельном director_state.json
+    DIRECTOR = None
+    return_back_pending = False
+    last_director_tick = 0.0
+    last_director_touch = 0.0
+    if cfg.get("director_pilot") or cfg.get("return_back_pilot"):
+        try:
+            import director as director_mod
+            DIRECTOR = director_mod.Director(ROOT, log=log)
+            if cfg.get("return_back_pilot"):
+                tier = DIRECTOR.check_return()
+                return_back_pending = bool(tier)
+                if tier:
+                    log(f"режиссёр: возвращение после отсутствия ({tier}) — ждём свободный тик езды")
+            log(f"режиссёр: подключён (director_pilot={bool(cfg.get('director_pilot'))}, "
+                f"return_back_pilot={bool(cfg.get('return_back_pilot'))})")
+        except Exception as e:
+            DIRECTOR = None
+            return_back_pending = False
+            log(f"режиссёр не подключился: {e!r}")
     deck = Deck()
     if "--now" in argv:
         p = deck.draw()
@@ -5980,6 +6294,18 @@ def main(argv):
         # 24.11: тумблер «Режим стримера» в меню значка — тот же сеттер, что голосовая команда, но через
         # заявку в главный цикл (тред трея сам STREAM_ON не трогает, см. stream_tray_toggle)
         tray.HOOKS.update(stream_on=lambda: STREAM_ON[0], stream_toggle=stream_tray_toggle)
+
+        def exit_with_game_toggle():
+            cfg["exit_with_game"] = not bool(cfg.get("exit_with_game", True))
+            exit_watch.gone_since = None
+            try:
+                update_cfg(lambda cur: cur.__setitem__("exit_with_game", cfg["exit_with_game"]))
+            except Exception as e:
+                log(f"настройки не сохранились: {e!r}")
+            log(f"закрытие с игрой: {'вкл' if cfg['exit_with_game'] else 'выкл'} (из меню значка)")
+
+        tray.HOOKS.update(exit_with_game_on=lambda: bool(cfg.get("exit_with_game", True)),
+                          exit_with_game_toggle=exit_with_game_toggle)
     else:
         import convoy
 
@@ -5993,6 +6319,15 @@ def main(argv):
     w_acc, w_saved = 0.0, time.monotonic()
     next_ears_watch = 0.0    # 29.11 (аудит A.8): периодическая проверка живости микрофонного потока (monotonic)
     no_game_since = None     # 29.11 (аудит A.10): игра закрыта дольше 10 с — отпускаем shared-memory view
+    exit_watch = GameExitWatch()
+    next_exit_probe = 0.0
+    next_telem_push = 0.0        # 10 Гц push телеметрии v1 в overlay.TELEMETRY (monotonic)
+    prev_wear_max = None
+    prev_delivered = False
+    prev_refuel = False          # v2: нарастающие фронты событий (refuel/toll/ferry/flash) — по одному срабатыванию
+    prev_toll = False
+    prev_ferry = False
+    prev_high_beam = False
     job_t = 0.0
     raw_job_dest = ""            # 03.12 (мега-сборка): сырой id города заказа из телеметрии (для ads city_id)
     hired_seen = set(deck.st.get("hired_seen") or [])   # твои водители, о которых уже докладывали;
@@ -6000,7 +6335,88 @@ def main(argv):
     hq, last_hired = [], -1e9   # hired drivers to put on air: (due, id, "loaded"|"empty", noticed)
     deliv_pending, last_deliv = [], -1e9     # their deliveries -> the accountant's report (not more than 1 per 25 min)
     last_ads_tick = 0.0                      # 29.11 (аудит B.7): ads.tick — не чаще раза в ~1.0 с (было 20 Гц)
+
+    def push_telemetry(now, st_now=None, force=False):
+        """10 Гц push телеметрии v2 в overlay.TELEMETRY; force — вне троттлинга (старт/конец реплики из Player)."""
+        nonlocal next_telem_push, prev_wear_max, prev_delivered, prev_refuel, prev_toll, prev_ferry, prev_high_beam
+        if not OVERLAY:
+            return
+        if not force and now < next_telem_push:
+            return
+        next_telem_push = now + 0.1
+        st_val = st_now if st_now is not None else game.state(cfg["require_engine_on"])
+        if st_val == "no_game":
+            t = {}
+            prev_wear_max = None
+            prev_delivered = False
+            prev_refuel = prev_toll = prev_ferry = prev_high_beam = False
+            spd = 0.0
+            lights_high_now = bool(game.lights_high())
+        else:
+            try:
+                t = fines.truck_telemetry()
+            except Exception:
+                t = {}
+            if t:       # 18.12 (Испытатель): транзиентный сбой truck_telemetry()=={} не сбрасывает prev_* и не дублирует события
+                wear = t.get("wear_max")
+                if prev_wear_max is not None and wear is not None and wear - prev_wear_max > 0.005:
+                    OVERLAY.telemetry_event("bump")
+                if prev_wear_max is not None and wear is not None and prev_wear_max - wear > 0.05:
+                    OVERLAY.telemetry_event("repair")
+                if wear is not None:
+                    prev_wear_max = wear
+                deliv = bool(t.get("job_delivered", False))
+                if deliv and not prev_delivered:
+                    OVERLAY.telemetry_event("delivered")
+                prev_delivered = deliv
+                refuel = bool(t.get("refuel_ev", False))
+                if refuel and not prev_refuel:
+                    OVERLAY.telemetry_event("refuel")
+                prev_refuel = refuel
+                toll = bool(t.get("toll_ev", False))
+                if toll and not prev_toll:
+                    OVERLAY.telemetry_event("toll")
+                prev_toll = toll
+                ferry = bool(t.get("ferry_ev", False))
+                if ferry and not prev_ferry:
+                    OVERLAY.telemetry_event("ferry")
+                prev_ferry = ferry
+            lights_high_now = bool(game.lights_high() or t.get("lights_high", False))
+            if lights_high_now and not prev_high_beam:
+                OVERLAY.telemetry_event("flash")
+            prev_high_beam = lights_high_now
+            spd = t["speed_kmh"] if "speed_kmh" in t else (round(float(world.pspeed or 0.0), 1) if world else 0.0)
+            if not math.isfinite(spd):       # 18.12 (Испытатель): NaN/Inf из мира не уходят в /telemetry
+                spd = 0.0
+        try:
+            _ad_on = bool(ads.is_playing())
+        except Exception:
+            _ad_on = False
+        OVERLAY.telemetry_update(state=st_val, speed_kmh=spd, speed_limit_kmh=t.get("speed_limit_kmh", 0.0),
+                                 gear=t.get("gear", 0), brake=t.get("brake", 0.0),
+                                 rain=bool(game.wipers() or t.get("rain", False)),
+                                 lights_high=lights_high_now,
+                                 blinker_left=bool(t.get("blinker_left", False)),
+                                 blinker_right=bool(t.get("blinker_right", False)),
+                                 fuel_low=bool(t.get("fuel_low", False)),
+                                 rest_low=bool(t.get("rest_low", False)),
+                                 rpm=t.get("rpm", 0), park_brake=bool(t.get("park_brake", False)),
+                                 cruise_on=bool(t.get("cruise_on", False)),
+                                 cruise_kmh=t.get("cruise_kmh", 0.0),
+                                 lights_low=bool(t.get("lights_low", False)),
+                                 lights_hazard=bool(t.get("lights_hazard", False)),
+                                 lights_beacon=bool(t.get("lights_beacon", False)),
+                                 wear_max=t.get("wear_max", 0.0), fuel_range_km=t.get("fuel_range_km", 0.0),
+                                 trailer_attached=bool(t.get("trailer_attached", False)),
+                                 cargo_mass_t=t.get("cargo_mass_t", 0.0),
+                                 night=bool(world.night_now()) if world else False,
+                                 speaking=(PLAYER.speaker or "") if PLAYER.playing else "",
+                                 speaking_active=bool(PLAYER.playing or _ad_on),
+                                 voice_level=PLAYER.voice_level(now), player_ptt=bool(ptt.down),
+                                 nearby=len(world.inside) if world else 0)
+
     op.world, op.game = world, game
+    PLAYER.on_tick = push_telemetry      # 18.12: реплики и паузы толкают /telemetry сами, не дожидаясь главного цикла
 
     def answer_op():
         """op.answer() с учётом гостя: пока отвечаем на фразу гостя, дружба и настроение не меняются
@@ -6074,6 +6490,16 @@ def main(argv):
     meme_acc, next_meme = 0.0, random.uniform(240, 480)   # 11.11: мемы — редкая болтовня, интервал по времени в пути
     next_stream_banter = 120.0   # 16.11: режим стрима (пилот) — первый тик бантера; дальше интервал из cfg
     stream_was_on, stream_news_at = False, None   # 19.11: фронт включения режима стрима; следующее голосовое stream_news (monotonic)
+    # 18.12 (streamer_director_pilot): «Режиссёр за кадром» — подсказчик хуков для Shorts (личная папка).
+    # Без audio/personal_director или озвученных хуков available() == False — модуль молчит.
+    stream_dir = None
+    if cfg.get("streamer_director_pilot"):
+        try:
+            import streamer_director
+            stream_dir = streamer_director.StreamerDirector(ROOT, cfg, log=log)
+        except Exception as e:
+            stream_dir = None
+            log(f"streamer_director: не подключился ({e!r})")
     # 29.11 (аудит B.6): ВСЕ сетевые опросы (зрители/чат/подписчики/superchat/питч/донаты) — в фоновом
     # daemon-потоке: таймаут DNS/VPN/сети (до 30 с на запрос, подряд — минуты) раньше замораживал главный
     # цикл (PTT.poll(), world, плеер, таймер STT). Поток кладёт готовые события (kind, задержка lo/hi)
@@ -6091,8 +6517,7 @@ def main(argv):
                                         allow_roast=bool(cfg.get("stream_chat_allow_roast", True)))
 
     def _net_worker():
-        nxt = {"viewers": 60.0, "chat": 90.0, "subs": 120.0, "sc": 150.0,   # прежние next_*_poll (monotonic)
-               "pitch": 200.0, "don": 60.0}
+        nxt = _net_first_polls(time.monotonic())   # 16.12: относительно старта воркера, не абсолютные константы
         da_fails = 0             # 20.11 (стрим #11): подряд идущие сетевые сбои DA -> экспоненциальный бэкофф
         tw_reader, tw_channel = None, ""   # 02.12 (stream_chat_reply_pilot): анонимный IRC-ридер Twitch
         tw_bad = ""                        # битый канал из конфига: не пересоздавать ридер и не спамить
@@ -6247,6 +6672,19 @@ def main(argv):
                     no_game_since = now              # не дёргать UnmapViewOfFile каждый кадр
             else:
                 no_game_since = None
+            _ew_en = bool(cfg.get("exit_with_game", True))
+            _ew_delay = cfg.get("exit_with_game_delay_s", 12.0)
+            if st != "no_game":
+                exit_watch.step(now, st, True, _ew_en, _ew_delay)
+            elif now >= next_exit_probe:
+                next_exit_probe = now + 3.0
+                try:
+                    _proc_on = gamecheck.any_game_running()
+                except Exception:
+                    _proc_on = None
+                if exit_watch.step(now, st, _proc_on, _ew_en, _ew_delay):
+                    log("игра закрыта — выключаю рацию")
+                    QUIT_REQ["why"] = "игра закрыта"
             # 29.11 (аудит A.8): микрофонный поток мог прерваться (USB/драйвер/другое приложение) —
             # следим и переоткрываем, иначе тангента навсегда молчит
             if ears[0] and ears[0].ok and now >= next_ears_watch:
@@ -6324,7 +6762,6 @@ def main(argv):
                     # 27.11 (стрим #18, 12:14): местная реклама играет мимо PLAYER (sd.play напрямую) —
                     # на паузе/в меню гасим её отсюда; старт всё равно только при st == "driving"
                     try:
-                        import ads
                         ads.stop()
                     except Exception:
                         pass
@@ -6332,6 +6769,7 @@ def main(argv):
                     tray.set_state(st, {"no_game": "игра в меню или загружается" if GSEEN["diag"] == "menu" or game._p
                                         else "жду игру", "paused": "пауза", "engine_off": "мотор выключен",
                                         "driving": "едем"}[st])
+            push_telemetry(now, st)
             if upd_ok_at and time.monotonic() > upd_ok_at:
                 upd_ok_at = 0
                 if upd:
@@ -6350,6 +6788,25 @@ def main(argv):
                 tray.set_state(st, inside=sorted(world.inside) if world else [])
             if BONDS and world:
                 BONDS.set_world(world.game_min, world.night_now(), game.wipers())
+            # 18.12: тик Режиссёра — раз в ~1.0 с, только проверенные сигналы телеметрии
+            if DIRECTOR is not None and now - last_director_tick >= 1.0:
+                _ddt = min(max(0.0, now - last_director_tick), 5.0) if last_director_tick else 0.0
+                last_director_tick = now
+                try:
+                    DIRECTOR.tick(now, _ddt,
+                                  wipers=game.wipers(),
+                                  lights_high=game.lights_high(),
+                                  pspeed=float(world.pspeed or 0.0) if world else 0.0,
+                                  game_min=world.game_min if world else None,
+                                  driving=(st == "driving"))
+                except Exception as e:
+                    log(f"режиссёр tick: {e!r}")
+            if DIRECTOR is not None and cfg.get("return_back_pilot") and now - last_director_touch >= 60.0:
+                last_director_touch = now
+                try:
+                    DIRECTOR.touch()             # wall-clock last_seen_ts (внутри троттлинг 300 с)
+                except Exception as e:
+                    log(f"режиссёр touch: {e!r}")
             if OVERLAY and world:
                 ins = [k for k in world.inside if not deck.offline(k)]   # offended / signed off: gone from the list
                 OVERLAY.inside(ins, {k: BONDS.chip(k) for k in ins} if BONDS else None)
@@ -6570,9 +7027,12 @@ def main(argv):
                         # your fines: cameras go onto the "people's map", police posts for a while
                         off = fines.poll()
                         if off:
+                            if DIRECTOR is not None:
+                                DIRECTOR.on_event("fine", now)
                             h = world.add_fine(off, p_[0], p_[1])
                             log(f"штраф: {off} -> на карту: {h['kind']}")
                             if OVERLAY:                                   # 22.11: системное событие — в /journal
+                                OVERLAY.telemetry_event("fine")
                                 OVERLAY.sys(f"штраф: {off} ({h['kind']})")
                             # the accountant finds out and records a voice message
                             day = int(p_[2] // 1440)
@@ -6787,6 +7247,8 @@ def main(argv):
             # 19.11: фронт включения режима стрима — планируем голосовые бухгалтерии
             if STREAM_ON[0] != stream_was_on:
                 stream_was_on = STREAM_ON[0]
+                if stream_dir is not None:
+                    stream_dir.on_stream_toggle(STREAM_ON[0], now)   # подсказчик хуков за кадром
                 if STREAM_ON[0]:
                     if cfg.get("stream_greet_pilot") and reaction_pool("buh", "stream_greet"):
                         buh_add(time.monotonic() + random.uniform(60, 120), "stream_greet")
@@ -6845,9 +7307,12 @@ def main(argv):
                         break
                 chat_router.pending.clear()
             # the accountant's voice message (phone, not CB): plays while the game runs, after the delay
-            if buh_q and st in ("driving", "engine_off") and not op.pending and time.monotonic() >= buh_q[0][0]:
+            # 16.12 (стрим #27): голосовое НЕ перебивает активную рекламу (ads.py играет напрямую,
+            # мимо PLAYER) и играющий плеер — buh_q просто ждёт следующей итерации главного цикла
+            if (buh_q and st in ("driving", "engine_off") and not op.pending and not PLAYER.playing
+                    and not ads.is_playing() and time.monotonic() >= buh_q[0][0]):
                 _, kind = buh_q.pop(0)
-                pool = reaction_pool("buh", kind) or reaction_pool("buh", "generic")
+                pool = _buh_pool(kind)
                 if pool:
                     if kind == "stream_news":
                         unused = [x for x in pool if str(x[1]) not in STREAM_NEWS_USED] or pool
@@ -6876,6 +7341,51 @@ def main(argv):
             if st != "driving" or op.pending:
                 continue
             driving_s += dt
+            # 18.12 (streamer_director_pilot): «Режиссёр за кадром» — хук для Shorts на свободном эфире стрима.
+            # Звук идёт общим выходом PLAYER.file (без актёра — студийная аппаратная, не рация), обрыв по ПТТ/паузе.
+            if (stream_dir is not None and st == "driving" and STREAM_ON[0]
+                    and not op.pending and not op.waiting and not PLAYER.playing
+                    and not ads.is_playing() and not hush):
+                sd_item = stream_dir.pop_ready(now, stream_on=STREAM_ON[0], driving=(st == "driving"), busy=False, suppressed=bool(DIRECTOR and cfg.get("director_pilot") and DIRECTOR.suppress_noise(now)))
+                if sd_item:
+                    if OVERLAY:
+                        OVERLAY.director(sd_item["id"], sd_item["text"], sd_item["has_mat"], dur=14.0)
+                    log(stream_dir.format_log_line(sd_item))
+                    chain_ok = True
+                    for part in (sd_item.get("ping"), sd_item.get("intro")):
+                        if part is not None and PLAYER.file(part) in ("paused", "ptt"):
+                            chain_ok = False
+                            break
+                    if chain_ok and PLAYER.idle(0.35):
+                        PLAYER.file(sd_item["hook"])
+                    next_at = max(next_at, driving_s + 25)
+                    continue
+            # 18.12 (return_back_pilot): первый свободный тик езды — приветствие вернувшегося игрока.
+            # Пул reactions/return_back/<tier> ещё не озвучен -> 1 запись в лог и сброс без ошибки.
+            if (return_back_pending and DIRECTOR is not None and not hush and not op.waiting
+                    and not PLAYER.playing and not ptt.down and not convoy.GUEST_PTT_DOWN[0]):
+                _rb_tier = DIRECTOR.pending_return_tier
+                if not _rb_tier:
+                    return_back_pending = False
+                else:
+                    _rb_pool = reaction_pool("return_back", _rb_tier)
+                    if not _rb_pool:
+                        log(f"режиссёр: пул return_back/{_rb_tier} ещё не озвучен — возвращение пропущено")
+                        DIRECTOR.clear_pending()
+                        return_back_pending = False
+                    else:
+                        _rb_pick = deck.choose(_rb_pool)
+                        if _rb_pick is None:
+                            log(f"режиссёр: никого из пула return_back/{_rb_tier} нет в зоне — пропуск")
+                            DIRECTOR.clear_pending()
+                            return_back_pending = False
+                        elif PLAYER.file(_rb_pick[1], _rb_pick[0]) == "ok":
+                            log(f"режиссёр: возвращение игрока ({_rb_tier}, {_rb_pick[0]})")
+                            deck.on_air.add(_rb_pick[0])
+                            DIRECTOR.clear_pending()
+                            return_back_pending = False
+                            next_at = max(next_at, driving_s + random.uniform(20, 40))
+                            continue
             # your hired driver passing by: one line, his own voice (tied to his id), not more than 1 per 8 min
             if hq and not hush:
                 now_ = time.monotonic()
@@ -7055,7 +7565,6 @@ def main(argv):
             # живой диалог/тангента выше (D2 — очередь длиной 1 внутри ads.tick)
             if cfg.get("ads_pilot") and world and world.px is not None and st == "driving":
                 try:
-                    import ads
                     if not ads._state["_inited"]:
                         ads.init(world.cities)
                     # 29.11 (аудит B.7): тик рекламы — раз в ~1.0 с, не 20 Гц (иначе ~72k событий/час
@@ -7063,9 +7572,13 @@ def main(argv):
                     _now_ads = time.monotonic()
                     if _now_ads - last_ads_tick >= 1.0:
                         last_ads_tick = _now_ads
-                        air_busy = bool(op.pending or op.waiting or PLAYER.playing or ptt.down)
-                        ads.tick(_now_ads, world.px, world.pz, world.pspeed, True, air_busy,
-                                 city_id=raw_job_dest or None)
+                        if (DIRECTOR is not None and cfg.get("director_pilot")
+                                and DIRECTOR.suppress_noise(_now_ads)):
+                            pass                     # 18.12: напряжение/тихое окно после пика — рекламу не крутим
+                        else:
+                            air_busy = bool(op.pending or op.waiting or PLAYER.playing or ptt.down)
+                            ads.tick(_now_ads, world.px, world.pz, world.pspeed, True, air_busy,
+                                     city_id=raw_job_dest or None)
                 except Exception as e:
                     log(f"ads: {e!r}")
 
@@ -7087,7 +7600,6 @@ def main(argv):
                     author = streamchat.safe_author(cev.get("author", ""))
                     if cev["kind"] == "ad":
                         try:
-                            import ads
                             if not ads._state["_inited"]:
                                 ads.init(world.cities)
                             if world and world.px is not None \
@@ -7220,7 +7732,8 @@ def main(argv):
                 # 2026-11-06: two or more near you — now and then one asks the channel, another answers
                 if random.random() < ASK_P and air_ask(deck):
                     driving_s = 0.0
-                    next_at = _stream_gap(cfg)
+                    next_at = _stream_gap(cfg) * (DIRECTOR.gap_multiplier(time.monotonic())
+                                                  if DIRECTOR and cfg.get("director_pilot") else 1.0)
                     if next_k is not None:
                         next_k = random.uniform(*kgap)
                     continue
@@ -7232,10 +7745,14 @@ def main(argv):
                 r = PLAYER.item(p)
                 if r == "paused":
                     log("  прервано (пауза)")
-                elif r == "ok" and deck.is_greeting(p):
-                    greet_reply(deck, cfg, p.split("/")[0])
+                elif r == "ok":
+                    if DIRECTOR is not None:
+                        DIRECTOR.on_event("phrase", time.monotonic())
+                    if deck.is_greeting(p):
+                        greet_reply(deck, cfg, p.split("/")[0])
                 driving_s = 0.0
-                next_at = _stream_gap(cfg)
+                next_at = _stream_gap(cfg) * (DIRECTOR.gap_multiplier(time.monotonic())
+                                              if DIRECTOR and cfg.get("director_pilot") else 1.0)
                 if next_k is not None:  # timers count driving seconds since the last phrase
                     next_k = random.uniform(*kgap)
             elif next_k is not None and driving_s >= next_k and next_at - driving_s > 20:

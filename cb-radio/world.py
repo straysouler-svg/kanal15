@@ -225,7 +225,14 @@ class World:
         h = (game_min % 1440) / 60
         if z is None:
             return h >= 21.5 or h < 6
-        rise, set_ = cls._sun_hours(cls._lat_of(z), datetime.now().timetuple().tm_yday)
+        lat = cls._lat_of(z)
+        rise, set_ = cls._sun_hours(lat, datetime.now().timetuple().tm_yday)
+        if lat < 60.0:
+            # 16.12 (стрим #26, ~17:00 в Польше в декабре — в ETS2 ещё светлый день): на средних
+            # широтах астрономический зимний закат (~16:00) раньше игрового — ночь не раньше
+            # 18:30 (+сумерки NIGHT_T). Крайний Север (Исландия/Скандинавия — инцидент 22.11) ≥60°
+            # без зажима: там зимой светлого часа мало по-любому
+            set_ = max(set_, 18.5)
         return h >= set_ + cls.NIGHT_T or h < rise - cls.NIGHT_T
 
     def night_now(self):

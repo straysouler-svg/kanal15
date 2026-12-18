@@ -53,6 +53,9 @@ _state = {"cafes": None, "cities": None, "radius": RADIUS_M, "play_fn": None,
           "play_log": [],         # monotonic звучаний за последний час
           "next_allowed": 0.0,
           "queued": None,         # D2: одна ждущая реклама (n кафе)
+          "_play_gen": 0,         # 16.12 (ревью gpt-6.3-astra): поколение воспроизведения — таймер
+                                  # окончания гасит _playing только своего поколения (stop()/новый
+                                  # эфир инкрементируют: опоздавший таймер старой рекламы не мешает)
           "_playing": False,      # 27.11: играет напрямую через sd.play (мимо PLAYER) — пауза обрывает;
                                   # 28.11: сбрасывается по таймеру длительности, когда реклама доиграла сама
           "events": deque(maxlen=200), "_inited": False, "disabled": False}
@@ -98,6 +101,8 @@ def stop():
     with _lock:
         playing = _state["_playing"]
         _state["_playing"] = False
+        _state["_play_gen"] += 1   # 16.12 (ревью gpt-6.3-astra): висящий таймер окончания — чужого
+                                   # поколения: следующей рекламе он _playing уже не сбросит
     if not playing:
         return
     try:
@@ -123,6 +128,15 @@ def reset():
         _state["events"] = deque(maxlen=200)     # 29.11 (аудит B.7): ограниченный журнал (как в _state выше)
         _state["next_allowed"], _state["queued"] = 0.0, None
         _state["_playing"] = False
+        _state["_play_gen"] = 0     # 16.12 (ревью gpt-6.3-astra): и счётчик поколения (висящие
+                                    # таймеры прошлых эфиров своё _playing не тронут)
+
+
+def is_playing():
+    """16.12 (стрим #27): реклама звучит прямо сейчас (sd.play мимо PLAYER) — фоновым очередям
+    главного цикла (голосовые бухгалтерии) подождать следующей итерации, не перебивая рекламу."""
+    with _lock:
+        return bool(_state["_playing"])
 
 
 def init(cities, play_fn=None):
@@ -178,10 +192,18 @@ def _default_play(path):
 def _arm_finished(sec):
     """28.11: sd.play без callback не сообщает о конце — снимаем _playing по таймеру длительности
     (+0.5 с запаса), чтобы естественное окончание не выглядело как «прервано» в stop().
-    Семантика stop() не меняется: обрыв на паузе по-прежнему режет звук через sd.stop()."""
+    Семантика stop() не меняется: обрыв на паузе по-прежнему режет звук через sd.stop().
+    16.12 (ревью gpt-6.3-astra): таймер привязан к поколению — старт нового воспроизведения
+    инкрементирует _play_gen, поэтому опоздавший таймер ПРОШЛОЙ рекламы (после stop() или нового
+    эфира) _playing уже у новой не сбросит."""
+    with _lock:
+        _state["_play_gen"] += 1
+        gen = _state["_play_gen"]
+
     def done():
         with _lock:
-            _state["_playing"] = False
+            if _state["_play_gen"] == gen:
+                _state["_playing"] = False
     t = threading.Timer(max(0.0, sec) + 0.5, done)
     t.daemon = True
     t.start()
