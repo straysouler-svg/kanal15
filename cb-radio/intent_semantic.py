@@ -17,13 +17,15 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import json
 import re
+import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent
+ROOT = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
+        else Path(__file__).resolve().parent)
 MODEL_KEY = "rubert-tiny2-int8"
 ONNX_REL = Path("onnx") / f"{MODEL_KEY}.onnx"
 TOKENIZER_NAME = "tokenizer.json"

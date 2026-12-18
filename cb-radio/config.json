@@ -65,8 +65,8 @@
   "streambot_pilot": true,
   "gigaam_pilot": true,
   "foreign_per_hour": 16.0,
-  "stream_banter_min_s": 90,
-  "stream_banter_max_s": 150,
+  "stream_banter_min_s": 150,
+  "stream_banter_max_s": 240,
   "stream_banter_cool_s": [
     120,
     240

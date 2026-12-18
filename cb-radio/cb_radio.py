@@ -2932,6 +2932,7 @@ class Operator:
         self.chat_intro_kind = "intro" # 06.12 (стрим #24): пул подводки — intro (обычный интент) или reply (заглушка dunno/ack/…)
         self._hooked = set()         # hooks_pilot: зацепка — не чаще одной на актёра за сессию (ревью 15.11)
         self._paused = None          # 27.11 (стрим #18): нажатие на паузе — (job, monotonic) до конца STT
+        self._note_watch = []        # 18.12 (#29): вытесненные (job, t_rel, lid) — не терять диктовку заметки
     REPEAT_MAX = 2
 
     def press(self, dur, interrupted, cut_speaker, job=None):
@@ -2945,6 +2946,10 @@ class Operator:
         self.stale = now - self.last_talk > self.REGREET_S   # long silence -> they greet you again
         self.last_talk = now
         if job is not None:                              # wait for the words
+            if self.waiting is not None:
+                old_job, old_t_rel, _, _, old_lid = self.waiting
+                if old_job != job:
+                    self.watch_note(old_job, old_t_rel, old_lid)
             # 22.11 (стрим #13): нажатие видно СРАЗУ при отпускании — приглушённая «Ты: …» в журнале/оверлее;
             # you_done() в poll_ears заменит её на распознанный текст (или «(не расслышано)» при таймауте)
             lid = OVERLAY.you_pending() if OVERLAY else None
@@ -2953,14 +2958,51 @@ class Operator:
             return
         self._decide("", interrupted, prefer, now, heard=False)
 
+    def watch_note(self, job, t_rel=None, lid=None):
+        if job is not None and self.ears:
+            ts = time.monotonic() if t_rel is None else t_rel
+            self._note_watch = [x for x in self._note_watch if x[0] != job]
+            self._note_watch = (self._note_watch + [(job, ts, lid)])[-6:]
+            self._flush_orphan_notes()
+
+    def drop_waiting(self):
+        if self.waiting is not None:
+            old_job, old_t_rel, _, _, old_lid = self.waiting
+            self.waiting = None
+            self.watch_note(old_job, old_t_rel, old_lid)
+
+    def _flush_orphan_notes(self):
+        if not self._note_watch:
+            return
+        now = time.monotonic()
+        keep = []
+        for job, t_rel, lid in self._note_watch:
+            if GUEST_QUIET[0]:
+                keep.append((job, t_rel, lid))
+                continue
+            if self.ears and job in self.ears.results:
+                text = self.ears.results.pop(job)
+                (getattr(self.ears, "langs", None) or {}).pop(job, None)
+                note = note_of(text)
+                if note is not None:
+                    self._write_note(note, text, t_rel, lid)
+                elif OVERLAY and lid is not None:
+                    OVERLAY.you_done(lid, text, time.time() - (now - t_rel))
+            elif now - t_rel <= self.STT_WAIT_S + 5.0:
+                keep.append((job, t_rel, lid))
+            elif OVERLAY and lid is not None:
+                OVERLAY.you_done(lid, "", time.time() - (now - t_rel))
+        self._note_watch = keep[-6:]
+
     def poll_ears(self):
+        self._flush_orphan_notes()
         if not self.waiting:
             return
         job, t_rel, interrupted, prefer, lid = self.waiting
         if job in self.ears.results:
             self.waiting = None
             self._decide(self.ears.results.pop(job), interrupted, prefer, t_rel, heard=True,
-                     lang=getattr(self.ears, "langs", {}).pop(job, None), lid=lid)
+                     lang=(getattr(self.ears, "langs", None) or {}).pop(job, None), lid=lid)
         elif time.monotonic() - t_rel > self.STT_WAIT_S:
             self.waiting = None
             log("распознавание не успело — отвечаю как без микрофона")
@@ -2992,16 +3034,21 @@ class Operator:
     def paused(self, job):
         """27.11 (стрим #18, 12:14): нажатие на паузе — в эфир не отвечаем, но STT дожидаемся:
         заметка всё равно пишется в notes.log, остальное честно выбрасывается."""
+        if self._paused is not None:
+            old_job, old_t0 = self._paused
+            if old_job != job:
+                self.watch_note(old_job, old_t0, None)
         self._paused = (job, time.monotonic()) if (job is not None and self.ears) else None
 
     def poll_paused(self):
+        self._flush_orphan_notes()
         if not self._paused:
             return
         job, t0 = self._paused
         if job in self.ears.results:
             self._paused = None
             text = self.ears.results.pop(job)
-            self.ears.langs.pop(job, None)
+            (getattr(self.ears, "langs", None) or {}).pop(job, None)
             note = note_of(text)
             if note is not None:
                 self._write_note(note, text)
@@ -3046,6 +3093,14 @@ class Operator:
         # Грубость в связке не переупорядочиваем: обида важнее порядка.
         if intent and not intent.startswith("graf_") and intent not in ("handle", "name_call", "knows"):
             multi = intents.intent_all(text)
+            # 17.11 (стрим #8): ОДНА пасхалка. Старый секретный интент «stream» из тайника при включённом
+            # пилоте = включение режима стрима: отдельного ответа нет, в мульти-разборе не дублируется.
+            # (без пилота — ниже, в answer(): честное «не понял», как чужая тема)
+            if (PLAYER.cfg or {}).get("stream_mode_pilot"):
+                if intent == "stream":
+                    intent = "stream_on"
+                if "stream" in multi:
+                    multi = list(dict.fromkeys("stream_on" if m == "stream" else m for m in multi))
             if len(multi) > 1 and intent in multi and "rude" not in multi:
                 # 11.11 (разбор стрима 3.4): «пока» в СЕРЕДИНЕ фразы — это «покамест», не прощание:
                 # «а чё пока дай? Вер, как дела?» разобралось как bye, Лиса попрощалась (+4 дружбы).
@@ -3072,14 +3127,6 @@ class Operator:
                     intent = multi[1]
                 self.multi = q_count >= 2
                 log(f"тангента: вопросов несколько ({', '.join(multi)}) — отвечаю на первый: {intent}")
-            # 17.11 (стрим #8): ОДНА пасхалка. Старый секретный интент «stream» из тайника при включённом
-            # пилоте = включение режима стрима: отдельного ответа нет, в мульти-разборе не дублируется.
-            # (без пилота — ниже, в answer(): честное «не понял», как чужая тема)
-            if (PLAYER.cfg or {}).get("stream_mode_pilot"):
-                if intent == "stream":
-                    intent = "stream_on"
-                if "stream" in multi:
-                    multi = ["stream_on" if m == "stream" else m for m in multi]
         self.knows_target = intents.knows_target(text) if intent == "knows" else None
         if intent == "knows" and self.knows_target == who:
             who = None            # «ты знаешь Бороду?» — вопрос ПРО него, отвечают другие
@@ -5800,6 +5847,15 @@ def main(argv):
             DIRECTOR = None
             return_back_pending = False
             log(f"режиссёр не подключился: {e!r}")
+    if cfg.get("semantic_intent_pilot"):
+        try:
+            import intent_semantic
+            if intent_semantic.available():
+                log("семантика: подключена (rubert-tiny2-int8)")
+            else:
+                log("семантика: недоступна (см. semantic_fallback.log)")
+        except Exception:
+            log("семантика: недоступна (см. semantic_fallback.log)")
     deck = Deck()
     if "--now" in argv:
         p = deck.draw()
@@ -6645,7 +6701,7 @@ def main(argv):
                         if PLAYER.playing:
                             sd.stop()
                         op.pending = None
-                        op.waiting = None
+                        op.drop_waiting()
                         op.guest_pending = False
                         op.chat_intro_actor = None
                         op.viewer_text = None
@@ -7051,6 +7107,7 @@ def main(argv):
                 if ptt.presses:
                     # накопилось несколько нажатий разом (перекличка держала main loop) — рация не телеграф:
                     # обрабатываем только последнюю реплику (решение 14.11)
+                    op.watch_note(job)
                     continue
                 if st in ("driving", "engine_off"):
                     op.press(dur, interrupted, cut, job)
@@ -7063,7 +7120,7 @@ def main(argv):
             op.poll_paused()
             if ptt.down or convoy.GUEST_PTT_DOWN[0]:     # тангента любой стороны обрывает эфир
                 op.pending = None            # nobody talks over you
-                op.waiting = None
+                op.drop_waiting()
                 op.guest_pending = False
                 op.chat_intro_actor = None   # 04.12: подводка чата не уезжает в следующий ответ
                 op.viewer_text = None
@@ -7574,11 +7631,14 @@ def main(argv):
                         last_ads_tick = _now_ads
                         if (DIRECTOR is not None and cfg.get("director_pilot")
                                 and DIRECTOR.suppress_noise(_now_ads)):
-                            pass                     # 18.12: напряжение/тихое окно после пика — рекламу не крутим
+                            if _now_ads >= getattr(DIRECTOR, "_suppress_logged_until", 0.0):
+                                DIRECTOR._suppress_logged_until = max(_now_ads + 30.0, getattr(DIRECTOR, "quiet_after_peak_until", 0.0))
+                                log("режиссёр: реклама придержана (пик/тихое окно)")
                         else:
                             air_busy = bool(op.pending or op.waiting or PLAYER.playing or ptt.down)
                             ads.tick(_now_ads, world.px, world.pz, world.pspeed, True, air_busy,
-                                     city_id=raw_job_dest or None)
+                                     city_id=raw_job_dest or None,
+                                     country_lang=COUNTRY_LANG.get(world.country_at()))
                 except Exception as e:
                     log(f"ads: {e!r}")
 

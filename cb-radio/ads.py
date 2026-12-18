@@ -35,6 +35,7 @@ ADS_DIR = (Path(sys.executable).resolve().parent if getattr(sys, "frozen", False
 # 04.12 (разбор стрима #23): реклама звучала слишком редко — каденс 25-45 -> 12-22 мин,
 # лимит 2 -> 4/час, мин. пауза 20 -> 10 мин
 RADIUS_M = 25000.0
+CROSS_COUNTRY_MAX_M = 6000.0
 CITY_MUTE_M = 2000.0
 CADENCE_S = (12.0 * 60, 22.0 * 60)
 MAX_PER_HOUR = 4
@@ -219,7 +220,7 @@ def _city_coords():
     return out
 
 
-def tick(now, px, pz, speed_m_s, driving, air_busy, city_id=None):
+def tick(now, px, pz, speed_m_s, driving, air_busy, city_id=None, country_lang=None):
     """Один тик вентиля (зовётся из главного цикла). -> None; эффект — события/проигрыш.
     Правила — зеркало run() из sim_ads.py: тот же порядок проверок и формулы.
     03.12 (мега-сборка): city_id — id города назначения заказа (телеметрия): озвученное кафе
@@ -237,12 +238,16 @@ def tick(now, px, pz, speed_m_s, driving, air_busy, city_id=None):
             in_city = min(((cx - px) ** 2 + (cz - pz) ** 2) ** 0.5 for cx, cz in cities) <= CITY_MUTE_M
         else:
             in_city = False
+        clang = str(country_lang or "").strip().lower()
         cand, now_inside = [], set()
         for c in st["cafes"]:
             if not (ADS_DIR / f"{c['n']:03d}.ogg").exists():
                 continue                         # неозвученные не перебивают озвученные
             dc = ((c["x"] - px) ** 2 + (c["z"] - pz) ** 2) ** 0.5
             if dc <= st["radius"]:
+                cafe_lang = str(c.get("lang") or "").strip().lower()
+                if clang and cafe_lang and cafe_lang != clang and dc > CROSS_COUNTRY_MAX_M:
+                    continue
                 now_inside.add(c["n"])
                 prox = 1.0 - 0.5 * (dc / st["radius"])
                 last = st["played_at"].get(c["n"])

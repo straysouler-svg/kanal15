@@ -170,6 +170,8 @@ class Director:
         self.jam_until = -1e9
         self.hooks = []
         self.last_tick_at = None
+        self._bored_logged = False
+        self._suppress_logged_until = 0.0
 
     # ---- события и кривая темпа ----
     def on_event(self, kind, now=None):
@@ -182,6 +184,7 @@ class Director:
         if bump is not None:
             self.tension = min(1.0, self.tension + bump)
             self.quiet_after_peak_until = max(self.quiet_after_peak_until, now + QUIET_AFTER_PEAK_S)
+            self.log(f"режиссёр: пик {kind} (tension={self.tension:.2f}, тихое окно {QUIET_AFTER_PEAK_S:.0f} с)")
         elif kind in PHRASE_KINDS:
             self.boredom = max(0.0, self.boredom - BOREDOM_PHRASE_DROP)
 
@@ -232,6 +235,12 @@ class Director:
                     self.boredom = min(1.0, self.boredom + rate * dt)
             elif not driving or self.stopped:
                 self.boredom = max(0.0, self.boredom - 0.005 * dt)
+
+        if self.boredom >= BOREDOM_SCENE_MIN and not self._bored_logged:
+            self.log(f"режиссёр: режим скуки (boredom={self.boredom:.2f}, тяну сценки/истории, пауза x{self.gap_multiplier(now):.2f})")
+            self._bored_logged = True
+        elif self.boredom < 0.40:
+            self._bored_logged = False
 
     def gap_multiplier(self, now=None):
         """Множитель паузы эфира в [0.75, 1.45]: скука сжимает до 0.75x, напряжение растягивает до 1.45x."""
@@ -294,6 +303,7 @@ class Director:
         for i, h in enumerate(self.hooks):
             if now >= h["due_at"] and self._cond_ok(h["cond"], now):
                 self.hooks.pop(i)
+                self.log(f"режиссёр: коллбэк {h['tag']} ({h['actor']})")
                 return dict(h)
         return None
 

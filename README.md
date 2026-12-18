@@ -3,7 +3,7 @@
 **Рация поверх Euro Truck Simulator 2. Пока вы едете свой рейс, по Европе ездят 18 дальнобойщиков со своими грузами и расписаниями — эфир слышит тех, кто оказался рядом. Файлы ETS2 мы не трогаем.**
 
 [![Скачать](https://img.shields.io/badge/скачать-последняя_версия-2b6cb0)](https://github.com/straysouler-svg/kanal15/releases/latest)
-[![Зеркало](https://img.shields.io/badge/зеркало-Яндекс.Облако_v1.45-FC3F1D)](https://storage.yandexcloud.net/kanal15-updates/channels/public/Kanal15-Setup-v1.45.exe)
+[![Зеркало](https://img.shields.io/badge/зеркало-Яндекс.Облако_v1.46-FC3F1D)](https://storage.yandexcloud.net/kanal15-updates/channels/public/Kanal15-Setup-v1.46.exe)
 [![Telegram](https://img.shields.io/badge/Telegram-@kanal15__ets2-229ED9?logo=telegram&logoColor=white)](https://t.me/kanal15_ets2)
 [![YouTube](https://img.shields.io/badge/YouTube-@kanal15__ets2-red?logo=youtube&logoColor=white)](https://www.youtube.com/@kanal15_ets2)
 
@@ -34,7 +34,7 @@
 
 ## Установка
 
-1. Скачайте установщик из [Releases](https://github.com/straysouler-svg/kanal15/releases/latest) на GitHub или из [зеркала в Яндекс.Облаке](https://storage.yandexcloud.net/kanal15-updates/channels/public/Kanal15-Setup-v1.45.exe) (v1.45, если GitHub не открывается).
+1. Скачайте установщик из [Releases](https://github.com/straysouler-svg/kanal15/releases/latest) на GitHub или из [зеркала в Яндекс.Облаке](https://storage.yandexcloud.net/kanal15-updates/channels/public/Kanal15-Setup-v1.46.exe) (v1.46, если GitHub не открывается).
 2. Установите как обычную программу (Windows).
 3. Запустите ETS2 — рация подхватит игру сама.
 
