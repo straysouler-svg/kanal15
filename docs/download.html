@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Скачать рацию «Канал 15» для ETS2</title>
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #F2EFE7; --edge: #EAE5D8; --ink: #16181D; --muted: #5A5E66;
+    --accent: #FFC400; --accent-soft: rgba(255,196,0,.18);
+    --card: #FFFFFF; --line: rgba(22,24,29,.07); --shadow: 0 8px 24px rgba(22,24,29,.06);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--edge); color: var(--ink);
+         font-family: "Rubik", system-ui, sans-serif; font-size: 17px; line-height: 1.55; }
+  .wrap { max-width: 1440px; margin: 0 auto; background: var(--bg); }
+
+  h1, h2, h3, .brand { font-family: "Unbounded", sans-serif; }
+  h1 { font-size: 44px; line-height: 1.15; margin: 22px 0 18px; font-weight: 700; }
+  h2 { font-size: 24px; margin: 0 0 8px; font-weight: 700; }
+  .sub { color: var(--muted); font-size: 16px; max-width: 640px; margin: 0 auto; }
+  section { padding: 0 140px; margin: 90px 0; }
+  .center { text-align: center; }
+
+  /* ---------- шапка ---------- */
+  header { display: flex; align-items: center; justify-content: space-between;
+           padding: 26px 140px; }
+  .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); font-weight: 700; font-size: 17px; }
+  .brand img.logo { width: 42px; height: 42px; border-radius: 12px; display: block; }
+  nav a { color: var(--ink); text-decoration: none; font-size: 15px; margin-left: 28px; font-weight: 500; }
+  nav a:hover { text-decoration: underline; }
+  nav a.lang { border: 1.5px solid var(--ink); border-radius: 999px; padding: 6px 14px; }
+
+  /* ---------- хиро ---------- */
+  .hero { text-align: center; margin-top: 40px; }
+  .badge { display: inline-block; border: 1.5px solid var(--ink); border-radius: 999px;
+           padding: 8px 20px; font-size: 13px; font-weight: 500; letter-spacing: .04em; }
+  .cta { display: inline-flex; align-items: center; justify-content: center; gap: 12px;
+         width: 480px; max-width: 100%; height: 64px; border-radius: 999px;
+         background: var(--ink); color: #fff; text-decoration: none; font-size: 17px; font-weight: 500;
+         box-shadow: 0 8px 20px rgba(22,24,29,.15); margin: 34px 0 14px; }
+  .cta:hover { background: #2A2E36; }
+  .cta svg { flex: none; }
+  .cta-note { color: var(--muted); font-size: 14px; max-width: 620px; margin: 0 auto; }
+  .tg-link { color: var(--ink); font-size: 15px; }
+  .hero-shot { position: relative; margin: 56px auto 0; max-width: 1160px; }
+  .hero-shot img { width: 100%; height: 400px; object-fit: cover; border-radius: 24px;
+                   box-shadow: 0 16px 40px rgba(22,24,29,.12); display: block; }
+  .chip { position: absolute; border-radius: 999px; padding: 10px 18px; font-size: 14px; font-weight: 500;
+          box-shadow: 0 8px 20px rgba(22,24,29,.12); }
+  .chip.white { background: #fff; color: var(--ink); left: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; }
+  .chip.yellow { background: var(--accent); color: var(--ink); right: 24px; top: 24px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #2FA84F; display: inline-block; }
+
+  /* ---------- аудио-демо ---------- */
+  .demo-block { max-width: 1160px; margin: 46px auto 0; text-align: left; }
+  .demo-caption { font-family: "Unbounded", sans-serif; font-weight: 700; font-size: 18px;
+                  margin: 0 0 18px; text-align: center; }
+  .demo-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .demo-card { background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+               box-shadow: var(--shadow); padding: 20px 22px; }
+  .demo-top { display: flex; align-items: center; gap: 14px; }
+  .demo-play { flex: none; width: 46px; height: 46px; border: 0; border-radius: 50%;
+               background: var(--accent); cursor: pointer; padding: 0;
+               display: flex; align-items: center; justify-content: center; }
+  .demo-play:hover { filter: brightness(.95); }
+  .demo-play .i-pause, .demo-card.playing .i-play { display: none; }
+  .demo-card.playing .i-pause { display: block; }
+  .demo-head { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .demo-name { font-family: "Unbounded", sans-serif; font-weight: 700; font-size: 14px; line-height: 1.3; }
+  .demo-time { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .demo-bar { height: 6px; border-radius: 999px; background: var(--edge); margin: 16px 0 12px; overflow: hidden; }
+  .demo-fill { height: 100%; width: 0; border-radius: 999px; background: var(--accent); transition: width .15s linear; }
+  .demo-sub { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+
+  /* ---------- видео ---------- */
+  .video-frame { position: relative; aspect-ratio: 16 / 9; max-width: 900px; margin: 36px auto 0;
+                 border-radius: 20px; overflow: hidden; box-shadow: 0 16px 40px rgba(22,24,29,.12); }
+  .video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+  /* ---------- мини-схема SmartScreen ---------- */
+  .smartscreen { display: block; width: 100%; height: auto; margin: 2px 0 4px; }
+  .gh-link { color: var(--accent); font-size: 14px; }
+
+  /* ---------- карточки ---------- */
+  .grid3 { display: grid; grid-template-columns: repeat(3, 424px); gap: 20px; justify-content: center; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px;
+          box-shadow: var(--shadow); padding: 32px; }
+  .ico { width: 48px; height: 48px; border-radius: 50%; background: var(--accent-soft);
+         display: flex; align-items: center; justify-content: center; margin-bottom: 18px; }
+  .card h3 { font-size: 17px; margin: 0 0 8px; font-weight: 700; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .step-num { width: 40px; height: 40px; border-radius: 50%; background: var(--ink); color: #fff;
+              display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px;
+              font-family: "Unbounded", sans-serif; margin-bottom: 18px; }
+  .card.yellow .step-num { background: var(--accent); color: var(--ink); }
+  .card.dark { background: var(--ink); border-color: var(--ink); }
+  .card.dark h3 { color: #fff; }
+  .card.dark p { color: rgba(255,255,255,.7); }
+
+  /* ---------- кнопки-секции ---------- */
+  .btn-row { display: flex; gap: 16px; justify-content: center; margin-top: 30px; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 56px;
+         padding: 0 34px; border-radius: 999px; text-decoration: none; font-size: 16px; font-weight: 500; }
+  .btn.dark { background: var(--ink); color: #fff; box-shadow: 0 8px 20px rgba(22,24,29,.15); }
+  .btn.dark:hover { background: #2A2E36; }
+  .btn.ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--ink); }
+  .btn.ghost:hover { background: var(--ink); color: #fff; }
+
+  /* ---------- скриншоты ---------- */
+  .shots { display: grid; grid-template-columns: repeat(3, 424px); gap: 20px; justify-content: center; }
+  .shot img { width: 424px; height: 160px; object-fit: cover; border-radius: 12px; display: block; }
+  .shot .cap { margin: 10px 2px 0; font-size: 12px; color: var(--muted); }
+
+  /* ---------- соцсети ---------- */
+  .social { max-width: 1000px; margin: 0 auto; }
+  .srow { display: flex; align-items: center; gap: 16px; padding: 14px 0; text-decoration: none; color: var(--ink); }
+  .srow + .srow { border-top: 1px solid var(--line); }
+  .srow .ico { margin: 0; flex: none; }
+  .srow b { font-weight: 700; }
+  .srow span.d { color: var(--muted); font-size: 15px; }
+  .srow:hover b { text-decoration: underline; }
+
+  /* ---------- футер ---------- */
+  footer { background: var(--ink); color: #fff; margin-top: 90px; }
+  .foot-in { max-width: 1440px; margin: 0 auto; padding: 44px 140px; display: flex;
+             justify-content: space-between; gap: 40px; align-items: flex-start; }
+  .foot-in .left { max-width: 560px; font-size: 15px; color: rgba(255,255,255,.85); }
+  .foot-in .right { font-size: 13px; color: rgba(255,255,255,.55); text-align: right; }
+  .foot-in a { color: rgba(255,255,255,.85); }
+
+  /* ---------- адаптив 768–1024 ---------- */
+  @media (max-width: 1330px) {
+    section, header, .foot-in { padding-left: 48px; padding-right: 48px; }
+    .grid3, .shots { grid-template-columns: 1fr; max-width: 640px; margin-left: auto; margin-right: auto; }
+    .shot img { width: 100%; height: 200px; }
+    .social { max-width: 640px; }
+  }
+
+  /* ---------- адаптив до 640 ---------- */
+  @media (max-width: 640px) {
+    section, header, .foot-in { padding-left: 20px; padding-right: 20px; }
+    section { margin: 56px 0; }
+    h1 { font-size: 30px; }
+    .cta { height: 56px; font-size: 14.5px; margin-top: 26px; }
+    .demo-cards { grid-template-columns: 1fr; }
+    .demo-block { margin-top: 38px; }
+    .hero-shot img { height: 240px; }
+  }
+</style>
+<!-- Яндекс.Метрика: UTM-воронка + цель download_click (решение 19.11, метод А) -->
+<script type="text/javascript">
+   (function(m,e,t,r,i,k,a){m[i]=m[i]||function(){(m[i].a=m[i].a||[]).push(arguments)};
+   m[i].l=1*new Date();k=e.createElement(t),a=e.getElementsByTagName(t)[0],
+   k.async=1,k.src=r,a.parentNode.insertBefore(k,a)})
+   (window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");
+   ym(114361078, "init", { clickmap:false, trackLinks:true, accurateBounce:true });
+</script>
+<script src="ny_garland.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+
+  <header id="top">
+    <a class="brand" href="#top"><img class="logo" src="icon.png" alt="Канал 15">Канал 15</a>
+    <nav>
+      <a href="#install">Установка</a>
+      <a href="#shots">Скриншоты</a>
+      <a href="#contacts">Контакты</a>
+      <a href="thanks.html">Благодарности</a>
+      <a href="https://github.com/straysouler-svg/kanal15" target="_blank" rel="noopener">GitHub</a>
+      <a class="lang" href="index.html">English</a>
+    </nav>
+  </header>
+
+  <section class="hero">
+    <span class="badge">Не мод · Офлайн · Бесплатно</span>
+    <h1>Рация «Канал 15»<br>для ETS2</h1>
+    <p class="sub">Выдуманные друзья-дальнобойщики в кабине. Не мод — файлы игры не трогает.
+       Работает офлайн, ставится за пару минут.</p>
+    <div>
+      <a class="cta" href="https://github.com/straysouler-svg/kanal15/releases/download/v1.46/Kanal15-Setup-v1.46.exe"
+         onclick="if(typeof ym==='function')ym(114361078,'reachGoal','download_click'); return true;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        Скачать «Канал 15» v1.46 (Windows, 1.27 ГБ, бесплатно)
+      </a>
+      <div style="margin:0 0 10px"><a class="tg-link" href="https://storage.yandexcloud.net/kanal15-updates/channels/public/Kanal15-Setup-v1.46.exe"
+         onclick="if(typeof ym==='function'){ym(114361078,'reachGoal','download_click');ym(114361078,'reachGoal','download_click_mirror');} return true;">Не открывается GitHub? Зеркало в России (Яндекс.Облако, v1.46)</a></div>
+      <p class="cta-note">1.27 ГБ один раз: голоса и распознавание речи лежат локально, интернет в рейсе не нужен ·
+         микрофон необязателен (можно отвечать текстом) · не мод.</p>
+      <a class="tg-link" href="https://t.me/kanal15_ets2"
+         onclick="if(typeof ym==='function')ym(114361078,'reachGoal','tg_click'); return true;">С телефона? Забери ссылку на вечер в Telegram (@kanal15_ets2)</a>
+    </div>
+
+    <div class="demo-block">
+      <p class="demo-caption">Послушай эфир за 10 секунд</p>
+      <div class="demo-cards">
+        <div class="demo-card">
+          <div class="demo-top">
+            <button class="demo-play" type="button" aria-label="Слушать демо: Бухгалтерия после штрафа">
+              <svg class="i-play" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#16181D"/></svg>
+              <svg class="i-pause" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="#16181D"/></svg>
+            </button>
+            <div class="demo-head">
+              <span class="demo-name">Бухгалтерия после штрафа</span>
+              <span class="demo-time">0:00 / 0:00</span>
+            </div>
+          </div>
+          <div class="demo-bar"><div class="demo-fill"></div></div>
+          <p class="demo-sub">«Уважаемый шеф, ещё одно превышение — и я поставлю вам в кабину ограничитель. Себя. Буду орать каждые пять минут.»</p>
+          <audio preload="metadata" src="audio/demo_buh.mp3"></audio>
+        </div>
+        <div class="demo-card">
+          <div class="demo-top">
+            <button class="demo-play" type="button" aria-label="Слушать демо: Самарканд и Михалыч — живой спор на трассе">
+              <svg class="i-play" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#16181D"/></svg>
+              <svg class="i-pause" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="#16181D"/></svg>
+            </button>
+            <div class="demo-head">
+              <span class="demo-name">Самарканд и Михалыч · живой спор на трассе</span>
+              <span class="demo-time">0:00 / 0:00</span>
+            </div>
+          </div>
+          <div class="demo-bar"><div class="demo-fill"></div></div>
+          <p class="demo-sub">«Аксакал, ты сегодня обедал? Или опять сало с хлебом?»<br>— «Сало, шеф-повар, это продукт!»<br>— «Приезжай на плов, про сало забудешь.»<br>— «Приеду. Но сало с собой возьму.»</p>
+          <audio preload="metadata" src="audio/demo_plov_salo.mp3"></audio>
+        </div>
+        <div class="demo-card">
+          <div class="demo-top">
+            <button class="demo-play" type="button" aria-label="Слушать демо: Встречный эфир — радар на заправке">
+              <svg class="i-play" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="#16181D"/></svg>
+              <svg class="i-pause" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z" fill="#16181D"/></svg>
+            </button>
+            <div class="demo-head">
+              <span class="demo-name">Встречный эфир · радар на заправке</span>
+              <span class="demo-time">0:00 / 0:00</span>
+            </div>
+          </div>
+          <div class="demo-bar"><div class="demo-fill"></div></div>
+          <p class="demo-sub">«Встречные, внимание, на заправке полосатые стоят, с радаром. Приём.»<br>— «Принял, Борода. Спасибо.»<br>— «Спасибо, Бородушка. Ровной дороги.»</p>
+          <audio preload="metadata" src="audio/demo_polosatye.mp3"></audio>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-shot">
+      <img src="shot1.jpg" alt="Эфир «Канала 15» в кабине фуры">
+      <span class="chip white"><span class="dot"></span>Водители сами заводят разговор</span>
+      <span class="chip yellow">100% офлайн</span>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="center">Что умеет рация</h2>
+    <div class="grid3" style="margin-top:36px">
+      <div class="card">
+        <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2a3 3 0 013 3v6a3 3 0 01-6 0V5a3 3 0 013-3z" stroke="#16181D" stroke-width="2"/>
+          <path d="M5 11a7 7 0 0014 0M12 18v4m-4 0h8" stroke="#16181D" stroke-width="2" stroke-linecap="round"/></svg></div>
+        <h3>Говоришь — отвечают</h3>
+        <p>Говоришь в микрофон при нажатой тангенте — отвечают по характеру.</p>
+      </div>
+      <div class="card">
+        <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 3l7 4v5c0 4.4-3 7.6-7 9-4-1.4-7-4.6-7-9V7l7-4z" stroke="#16181D" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M4 4l16 16" stroke="#16181D" stroke-width="2" stroke-linecap="round"/></svg></div>
+        <h3>Всё офлайн</h3>
+        <p>Голоса живут у тебя на компьютере — интернет не нужен.</p>
+      </div>
+      <div class="card">
+        <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="12" rx="2" stroke="#16181D" stroke-width="2"/>
+          <path d="M8 20h8m-4-4v4" stroke="#16181D" stroke-width="2" stroke-linecap="round"/></svg></div>
+        <h3>Не мод</h3>
+        <p>Файлы игры не трогает. Обычная программа-компаньон для Windows.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="center">Что такое «Канал 15» за минуту</h2>
+    <p class="sub">Коротко и по делу: как устроен эфир и как поставить рацию.</p>
+    <div class="video-frame">
+      <iframe src="https://www.youtube-nocookie.com/embed/8Khh15sHUco" loading="lazy"
+              title="Канал 15: живая CB-рация для одиночной ETS2. Что это и как попробовать"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+    </div>
+  </section>
+
+  <section id="install">
+    <h2 class="center">Как установить</h2>
+    <div class="grid3" style="margin-top:36px">
+      <div class="card">
+        <div class="step-num">1</div>
+        <h3>Скачай</h3>
+        <p>Кнопка выше — файл Kanal15-Setup-v1.46.exe с GitHub или из зеркала в Яндекс.Облаке (если GitHub не открывается).</p>
+      </div>
+      <div class="card">
+        <div class="step-num">2</div>
+        <h3>Запусти</h3>
+        <p>Обычный установщик: далее, далее, готово.</p>
+      </div>
+      <div class="card dark">
+        <div class="step-num" style="background:#FFC400;color:#16181D">3</div>
+        <h3>Windows ругнулся?</h3>
+        <svg class="smartscreen" viewBox="0 0 340 168" role="img" aria-label="Окно SmartScreen: «Windows защитила ваш компьютер» — нажми «Подробнее», затем «Всё равно запустить»">
+          <defs>
+            <marker id="ss-arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+              <path d="M0 0l7 4-7 4z" fill="#FFC400"/>
+            </marker>
+          </defs>
+          <rect x="4" y="4" width="332" height="160" rx="9" fill="#0E2F52" stroke="rgba(255,255,255,.18)" stroke-width="1.5"/>
+          <path d="M4 13a9 9 0 0 1 9-9h314a9 9 0 0 1 9 9v20H4z" fill="#0078D7"/>
+          <text x="16" y="21.5" font-size="10" fill="#FFFFFF" font-family="Rubik, sans-serif">Windows Defender SmartScreen</text>
+          <text x="322" y="22.5" font-size="11" fill="#FFFFFF" font-family="Rubik, sans-serif" text-anchor="middle">×</text>
+          <path d="M34 50l13 5.5v9.5c0 10.5-6 17.5-13 20.5-7-3-13-10-13-20.5v-9.5z" fill="#7EC3FF"/>
+          <text x="58" y="62" font-size="12.5" font-weight="700" fill="#FFFFFF" font-family="Rubik, sans-serif">Windows защитила ваш компьютер</text>
+          <text x="58" y="78" font-size="10" fill="rgba(255,255,255,.6)" font-family="Rubik, sans-serif">Неизвестное приложение</text>
+          <text x="16" y="147" font-size="11" fill="#7EC3FF" font-family="Rubik, sans-serif">Подробнее</text>
+          <line x1="16" y1="150.5" x2="73" y2="150.5" stroke="#7EC3FF" stroke-width="1"/>
+          <path d="M84 144c34-8 72 8 128 0" stroke="#FFC400" stroke-width="2.5" fill="none" stroke-linecap="round" marker-end="url(#ss-arr)"/>
+          <rect x="218" y="132" width="112" height="28" rx="5" fill="#FFC400"/>
+          <text x="274" y="150" font-size="10.5" font-weight="500" fill="#16181D" font-family="Rubik, sans-serif" text-anchor="middle">Всё равно запустить</text>
+        </svg>
+        <p>Это SmartScreen: «Подробнее» → «Всё равно запустить». Установщик не подписан
+           дорогим сертификатом — проект делает один человек в гараже.</p>
+        <p style="margin-top:12px"><a class="gh-link" href="https://github.com/straysouler-svg/kanal15">Исходники открыты на GitHub</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="center">Есть что сказать?</h2>
+    <p class="sub">Нашёл баг, есть идея — или просто хочется рассказать, как она вам? Пишите, читаю сам
+       и отвечаю лично. Баги по журналу рации нахожу и чиню сам, без бюрократии.</p>
+    <div class="btn-row">
+      <a class="btn dark" href="https://t.me/kanal15_publisher_bot"
+         onclick="ym(114361078,'reachGoal','feedback_tg'); return true;">Написать в Telegram</a>
+      <a class="btn ghost" href="https://github.com/straysouler-svg/kanal15/discussions"
+         onclick="ym(114361078,'reachGoal','feedback_gh'); return true;">Обсудить на GitHub</a>
+    </div>
+  </section>
+
+  <section id="shots">
+    <h2 class="center">Так это выглядит</h2>
+    <div class="shots" style="margin-top:36px">
+      <div class="shot">
+        <img src="shot1.jpg" alt="Кабина фуры на закате, вебкамера автора в углу">
+        <p class="cap">Эфир прямо в кабине — водители сами заводят разговор и не молчат всю дорогу.</p>
+      </div>
+      <div class="shot">
+        <img src="shot2.jpg" alt="Заправка на закате, красное небо">
+        <p class="cap">Заправка на закате. Голоса живут у тебя на компьютере — интернет не нужен, всё офлайн.</p>
+      </div>
+      <div class="shot">
+        <img src="shot3.jpg" alt="Ночная трасса, фары, остановка">
+        <p class="cap">Ночное плечо. Говоришь в микрофон при нажатой тангенте — отвечают по характеру.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="contacts">
+    <h2 class="center">Где нас найти</h2>
+    <div class="social card" style="margin-top:36px; padding:18px 32px">
+      <a class="srow" href="https://t.me/kanal15_ets2">
+        <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M21 4L3 11.5l5.5 2L12 19l2.5-5L21 4z" stroke="#16181D" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+        <span><b>Telegram-канал</b> — <span class="d">новости, голоса водителей, анонсы стримов.</span></span>
+      </a>
+      <a class="srow" href="https://www.youtube.com/@kanal15_ets2">
+        <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2.5" y="5.5" width="19" height="13" rx="4" stroke="#16181D" stroke-width="1.8"/>
+          <path d="M10.5 9.5l5 2.5-5 2.5v-5z" fill="#16181D"/></svg></span>
+        <span><b>YouTube</b> — <span class="d">стримы и шортсы из эфира.</span></span>
+      </a>
+      <a class="srow" href="https://vk.ru/club243244739">
+        <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 7h4.5c.5 3 2 5.5 4.5 6.5M12 13.5c2.5-1 4-3.5 4.5-6.5H21m-16 9c2 0 3-.7 4-2m12 2c-2 0-3-.7-4-2m-8 0c1.2 1.3 2.6 2 4 2s2.8-.7 4-2" stroke="#16181D" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+        <span><b>ВКонтакте</b> — <span class="d">зеркало новостей и роликов.</span></span>
+      </a>
+      <a class="srow" href="https://www.instagram.com/jeleziaaka/">
+        <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="5" stroke="#16181D" stroke-width="1.8"/>
+          <circle cx="12" cy="12" r="4" stroke="#16181D" stroke-width="1.8"/>
+          <circle cx="17.2" cy="6.8" r="1.2" fill="#16181D"/></svg></span>
+        <span><b>Instagram</b> — <span class="d">шортсы и закулисье.</span></span>
+      </a>
+      <a class="srow" href="https://boosty.to/kanal15">
+        <span class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M17 8h1.5a3.5 3.5 0 010 7H17m-1 0H7V4h9l-3.5 6L16 16z" stroke="#16181D" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+        <span><b>Boosty</b> — <span class="d">поддержать проект: закулисье разработки и камео в эфире.</span></span>
+      </a>
+    </div>
+  </section>
+
+  <footer>
+    <div class="foot-in">
+      <div class="left">Пишу это один, глазами не всё вижу — если установщик капризничает, напишите, кнопки выше. Починим.
+        <br><br>
+        <a href="thanks.html">Стена благодарностей</a> · <a href="privacy.ru.html">Политика конфиденциальности</a> · <a href="terms.ru.html">Условия использования</a> · <a href="index.html">English version</a>
+      </div>
+      <div class="right">
+        <a href="https://github.com/straysouler-svg/kanal15">Исходный код на GitHub</a> — для разработчиков и любопытных.<br>
+        «Канал 15» — программа-компаньон, не мод. Файлы игры не трогает.
+      </div>
+    </div>
+  </footer>
+
+</div>
+<script>
+/* Аудио-демо: единый мьютекс — новый трек останавливает предыдущий и сбрасывает иконку */
+(function () {
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.demo-card'));
+  function fmt(t) {
+    if (!isFinite(t) || t < 0) { t = 0; }
+    var m = Math.floor(t / 60), s = Math.floor(t % 60);
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  cards.forEach(function (card, i) {
+    var audio = card.querySelector('audio');
+    var btn = card.querySelector('.demo-play');
+    var fill = card.querySelector('.demo-fill');
+    var timeEl = card.querySelector('.demo-time');
+
+    btn.addEventListener('click', function () {
+      if (audio.paused) {
+        cards.forEach(function (other) {
+          if (other !== card) {
+            other.querySelector('audio').pause();
+            other.classList.remove('playing');
+          }
+        });
+        var p = audio.play();
+        if (p && p.catch) { p.catch(function () {}); }
+      } else {
+        audio.pause();
+      }
+    });
+
+    audio.addEventListener('play', function () {
+      card.classList.add('playing');
+      if (typeof ym === 'function') {
+        ym(114361078, 'reachGoal', 'audio_play');
+        ym(114361078, 'reachGoal', 'audio_play_' + (i + 1));
+      }
+    });
+    audio.addEventListener('pause', function () { card.classList.remove('playing'); });
+    audio.addEventListener('ended', function () {
+      card.classList.remove('playing');
+      fill.style.width = '0';
+      timeEl.textContent = fmt(0) + ' / ' + fmt(audio.duration);
+    });
+    audio.addEventListener('loadedmetadata', function () {
+      timeEl.textContent = fmt(0) + ' / ' + fmt(audio.duration);
+    });
+    audio.addEventListener('timeupdate', function () {
+      var d = audio.duration;
+      if (isFinite(d) && d > 0) { fill.style.width = (audio.currentTime / d * 100) + '%'; }
+      timeEl.textContent = fmt(audio.currentTime) + ' / ' + fmt(d);
+    });
+  });
+})();
+</script>
+</body>
+</html>
