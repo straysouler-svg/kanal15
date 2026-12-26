@@ -45,18 +45,28 @@
 Голоса водителей — нейросетевые. Говорю прямо, скрывать нечего. Песни в кабинах — Google Lyria и
 ElevenLabs Music. Речь распознаётся локально —
 Whisper (MIT, OpenAI) и GigaAM v3 (MIT, © GigaChat Team / Сбер), рантайм sherpa-onnx — Apache-2.0 (k2-fsa);
-полный список — CREDITS.md в поставке (см. [CREDITS.md](CREDITS.md)). Проект бесплатный, делает один человек по вечерам, неделя разработки
-сменяется неделей разработки. Если «Канал 15» сделал ваш рейс теплее — ссылка на донат есть в меню программы,
-это самая прямая помощь.
+полный список — CREDITS.md в поставке (в репозитории — `cb-radio/music/CREDITS.md`). Базовая версия v1.46 остаётся открытой навсегда; новые выпуски «Полный канал» (v1.47+) и экранные маскоты TRUCK-15 / TRUCK-18 выходят на [Boosty](https://boosty.to/kanal15) (условия — в [Публичной оферте (18+)](https://straysouler-svg.github.io/kanal15/offer.html)).
 
 ## Ссылки
 
 - Telegram-канал: [t.me/kanal15_ets2](https://t.me/kanal15_ets2) — новости, кусочки эфира, обсуждение;
 - YouTube: [@kanal15_ets2](https://www.youtube.com/@kanal15_ets2) — шортсы и записи стримов;
-- Boosty: [boosty.to/kanal15](https://boosty.to/kanal15) — поддержать проект, закулисье разработки;
+- Boosty: [boosty.to/kanal15](https://boosty.to/kanal15) — «Полный канал» (v1.47+), маскоты TRUCK-15 / TRUCK-18 и закулисье;
 - Заявки, анкеты и записи голоса: бот [@kanal15_publisher_bot](https://t.me/kanal15_publisher_bot);
 - Issues — сюда принимаем багрепорты (или в почту бота, ссылка в программе).
 
 ---
 
-**English, in short:** «Kanal 15» is a free companion app for single-player Euro Truck Simulator 2 — a CB radio with 18 AI truckers who have their own routes, personalities and moods. They remember you and slowly befriend you. It reads the game's telemetry, modifies nothing, and works offline. Voices are AI-generated. Not a mod — a game on top of a game.
+**English, in short:** «Kanal 15» is a companion app for single-player Euro Truck Simulator 2 — a CB radio with 18 AI truckers who have their own routes, personalities and moods. They remember you and slowly befriend you. It reads the game's telemetry, modifies nothing, and works offline. Voices are AI-generated. Not a mod — a game on top of a game. Base edition v1.46 stays open; newer releases (v1.47+) and desktop mascots are on Boosty.
+
+---
+
+## Для разработчиков
+
+- `cb-radio/` — рация: `cb_radio.py` (эфир, тангента, ответы), `world.py` (живая трасса), `intents.py` (что сказал игрок),
+  `gamecheck.py`, `mic.py`, `tray.py`; тексты всех реплик — `phrases/level3_eleven.json`; персонажи — `cb-radio/CHARACTERS.md`.
+- `cb-radio/tools/` — озвучка (ElevenLabs, gpt-audio, XTTS), упаковка, сборка установщиков, версии.
+- `build/radio.spec` — сборка CB-Radio.exe (PyInstaller).
+- `MODLOG.md` — журнал работ.
+
+Звук, модели, сборки и ключи в репозиторий не входят (см. `.gitignore`).
